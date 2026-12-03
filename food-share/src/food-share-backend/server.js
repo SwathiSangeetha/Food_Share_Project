@@ -15,70 +15,29 @@ const app = express();
 // Add production frontend URLs in FRONTEND_URL,
 // separated by commas if multiple URLs exist.
 
+
 const configuredOrigins = (process.env.FRONTEND_URL || "")
     .split(",")
     .map(origin => origin.trim().replace(/\/$/, ""))
     .filter(Boolean);
 
-// Allow only FoodShare's own Vercel deployments.
-const foodSharePreviewPattern =
-    /^food-share-project-[a-z0-9-]+-swathi-274a\.vercel\.app$/i;
-
 const corsOptions = {
     origin: (origin, callback) => {
-
-        // Allow requests without an Origin header.
-        if (!origin) {
+        if (!origin || configuredOrigins.includes(origin.replace(/\/$/, ""))) {
             return callback(null, true);
         }
 
-        const normalizedOrigin = origin.replace(/\/$/, "");
-
-        // Allow configured production frontend URLs.
-        if (configuredOrigins.includes(normalizedOrigin)) {
-            return callback(null, true);
-        }
-
-        // Validate FoodShare Vercel preview deployments.
-        try {
-            const parsedOrigin = new URL(normalizedOrigin);
-
-            if (
-                parsedOrigin.protocol === "https:" &&
-                foodSharePreviewPattern.test(parsedOrigin.hostname)
-            ) {
-                return callback(null, true);
-            }
-
-        } catch (error) {
-            console.error("Invalid CORS origin:", origin);
-        }
-
-        // Reject unknown origins without crashing Express.
+        console.log("Blocked CORS origin:", origin);
         return callback(null, false);
     },
-
     credentials: true,
-
-    methods: [
-        "GET",
-        "POST",
-        "PUT",
-        "PATCH",
-        "DELETE",
-        "OPTIONS"
-    ],
-
-    allowedHeaders: [
-        "Content-Type",
-        "Authorization"
-    ],
-
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
     optionsSuccessStatus: 204
 };
 
-// CORS middleware also handles OPTIONS preflight requests.
 app.use(cors(corsOptions));
+
 
 // ==========================================
 // 2. GENERAL MIDDLEWARE
