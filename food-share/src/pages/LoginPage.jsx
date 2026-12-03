@@ -137,24 +137,7 @@ export default function LoginPage({ navigate, setUser }) {
                    >
                      🏛️ NGO
                    </button>
-                   <button
-                     type="button"
-                     onClick={() => setRole("admin")}
 
-                    style={{
-                      flex: 1,
-                      padding: "10px",
-                      borderRadius: 10,
-                      border: `1.5px solid ${role === "admin" ? C.purple : `${C.purpleLight}55`}`,
-                      background: role === "admin" ? C.purplePale : C.white,
-                      color: role === "admin" ? C.purple : C.muted,
-                      fontWeight: 700,
-                      fontSize: 13,
-                      cursor: "pointer",
-                    }}
-                  >
-                    🛡️ Administrator
-                  </button>
                 </div>
               </div>
             )}

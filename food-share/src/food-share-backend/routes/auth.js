@@ -123,8 +123,9 @@ router.post("/register", async (req, res) => {
       resolvedCoords = SERVICE_CENTERS[resolvedCity] || SERVICE_CENTERS.Kanchipuram;
     }
 
-    // Store in separate database collections based on role
     if (role === "admin") {
+      return res.status(403).json({ message: "Admin registration is not allowed." });
+    }
       createdRecord = await Admin.create({
         name: name || "Admin",
         email: cleanEmail,
