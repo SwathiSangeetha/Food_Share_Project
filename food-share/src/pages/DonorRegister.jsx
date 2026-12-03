@@ -237,8 +237,8 @@ export default function DonorRegister({ navigate, user, onLogout }) {
 
   const THRESHOLDS = { kg: 20, packets: 100, plates: 100, boxes: 100 };
   const primaryUnit = (form.foodItems[0]?.unit || "kg").toLowerCase();
-  const isHighVolume = foodSummaryQty > (THRESHOLDS[primaryUnit] ?? 0);
   const foodSummaryQty  = form.foodItems.reduce((s, i) => s + (parseFloat(i.quantity) || 0), 0);
+  const isHighVolume = foodSummaryQty > (THRESHOLDS[primaryUnit] ?? 0);
   const allFoodFilled   = form.foodItems.every(i => i.name.trim() && i.quantity);
 
   const combinedDT = form.cookedDate && form.cookedTime
