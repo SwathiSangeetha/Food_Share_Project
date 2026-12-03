@@ -42,7 +42,8 @@ function validateStrongPassword(password) {
 // ── Seed Default Admin Account once MongoDB is connected ─────
 async function ensureDefaultAdmin() {
   try {
-    const adminEmail = "admin@foodshare.org";
+    const adminEmail = process.env.ADMIN_EMAIL || "admin@gmail.com";
+    const adminPassword = process.env.ADMIN_PASSWORD || "admin#123";
     const existingAdmin = await Admin.findOne({ email: adminEmail });
     if (!existingAdmin) {
       await Admin.create({
@@ -216,19 +217,20 @@ router.post("/login", async (req, res) => {
     const cleanEmail = email.toString().toLowerCase().trim();
 
     // 0. Guaranteed Default Admin Login (always works even if database is fresh)
-    if (cleanEmail === "admin@foodshare.org" && password === "Admin@FoodShare2024!") {
-      let adminUser = await Admin.findOne({ email: "admin@foodshare.org" });
+    if (cleanEmail === adminEmail && password === adminPassword) {
+      let adminUser = await Admin.findOne({ email: adminEmail });
       if (!adminUser) {
         try {
           adminUser = await Admin.create({
             name: "Platform Administrator",
-            email: "admin@foodshare.org",
-            password: "Admin@FoodShare2024!",
+            email: adminEmail,
+            password: adminPassword,
             phone: "9876543210",
             role: "admin",
           });
         } catch (e) {
-          adminUser = { _id: "admin_master_id", name: "Platform Administrator", email: "admin@foodshare.org", phone: "9876543210", role: "admin" };
+          adminUser = { _id: "admin_master_id", name: "Platform Administrator", email: adminEmail, phone: "9876543210", role: "admin" };
+
         }
       }
       return res.json({
