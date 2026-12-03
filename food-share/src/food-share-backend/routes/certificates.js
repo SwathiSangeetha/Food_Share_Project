@@ -341,6 +341,17 @@ router.patch("/:id/status", async (req, res) => {
       }
     }
 
+    if (["rejected", "reupload"].includes(status) && (cert.email || cert.orgName)) {
+      const ngoFilter = cert.email
+        ? { email: cert.email.toLowerCase().trim() }
+        : { orgName: cert.orgName };
+      await NGO.findOneAndUpdate(ngoFilter, {
+        verified: false,
+        "verification.rejectionReason": adminNotes || "Certificate requires correction or was rejected.",
+        "verification.reviewedAt": new Date(),
+      }).catch(() => {});
+    }
+
     res.json({
       success: true,
       message: `Certificate status updated to '${status}'.`,

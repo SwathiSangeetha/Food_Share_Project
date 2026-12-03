@@ -135,6 +135,15 @@ export async function acceptAvailableDonation(donationId, { ngoEmail, orgName } 
   return res.json();
 }
 
+export async function rejectAvailableDonation(donationId, { ngoEmail, orgName, responseNote } = {}) {
+  const res = await fetch(`${API_BASE}/donation-requests/reject-available/${donationId}`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ ngoEmail, orgName, responseNote }),
+  });
+  return res.json();
+}
+
 export async function completeDonationRequest(requestId) {
   const res = await fetch(`${API_BASE}/donation-requests/${requestId}/complete`, {
     method: "PATCH",
@@ -231,5 +240,65 @@ export async function deleteCertificate(id) {
     method: "DELETE",
     headers: getAuthHeaders(),
   });
+  return res.json();
+}
+
+// ── NGO Profiles, Requirements & Admin Monitoring ─────────────
+export async function fetchNgos({ city, verified, search, lat, lng } = {}) {
+  const params = new URLSearchParams();
+  if (city) params.append("city", city);
+  if (verified !== undefined) params.append("verified", verified);
+  if (search) params.append("search", search);
+  if (lat !== undefined) params.append("lat", lat);
+  if (lng !== undefined) params.append("lng", lng);
+  const res = await fetch(`${API_BASE}/ngos?${params}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchMyNgoProfile() {
+  const res = await fetch(`${API_BASE}/ngos/me`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function submitFoodRequirement(data) {
+  const res = await fetch(`${API_BASE}/requirements`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(data),
+  });
+  return res.json();
+}
+
+export async function fetchNgoRequirements() {
+  const res = await fetch(`${API_BASE}/requirements/me`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchAdminDashboard() {
+  const res = await fetch(`${API_BASE}/admin/dashboard`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchAdminNgos(params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/admin/ngos${query ? `?${query}` : ""}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchAdminDonors(params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/admin/donors${query ? `?${query}` : ""}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchAdminDonations(params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/admin/donations${query ? `?${query}` : ""}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchAdminRequests(params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/admin/requests${query ? `?${query}` : ""}`, { headers: getAuthHeaders() });
   return res.json();
 }

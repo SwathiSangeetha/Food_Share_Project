@@ -6,6 +6,8 @@ const Receiver = require("../models/Receiver");
 const Notification = require("../models/Notification");
 const { attachUserIfPresent, requireRoles } = require("../middleware/authMiddleware");
 const { haversineKm, validateServiceArea, SERVICE_CENTERS } = require("../utils/locationGuard");
+const { findNgoByIdentifier } = require("../utils/ngoMatcher");
+const roleDb = require("../utils/roleDatabases");
 
 const router = express.Router();
 router.use(attachUserIfPresent);
@@ -51,6 +53,13 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ success: false, message: areaCheck.message });
     }
 
+    if (targetOrg.source === "google_places" || ["temple", "hospital"].includes(targetOrg.orgType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Temples and hospitals are external contacts only. Contact them directly; no in-app donation request can be sent.",
+      });
+    }
+
     // Prevent duplicate Pending request to the same org for the same donation
     const dupFilter = {
       donation: donation._id,
@@ -65,17 +74,25 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Lookup registered NGO email if possible
+    // Lookup registered verified NGO email if possible
     let orgEmail = (targetOrg.orgEmail || "").toLowerCase().trim();
     let ngoId = targetOrg.ngoId || undefined;
-    if (!ngoId && targetOrg.orgType === "ngo") {
-      const matchedNgo = await NGO.findOne({
-        orgName: { $regex: new RegExp(`^${targetOrg.orgName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
-      }).lean().catch(() => null);
-      if (matchedNgo) {
-        ngoId = matchedNgo._id;
-        orgEmail = matchedNgo.email;
+    const wantsNgoTarget = targetOrg.source === "ngo" || targetOrg.orgType === "ngo" || targetOrg.ngoId;
+    if (wantsNgoTarget) {
+      const ngoRecord = await findNgoByIdentifier({
+        ngoId: targetOrg.ngoId,
+        email: targetOrg.orgEmail,
+        orgName: targetOrg.orgName,
+      });
+      if (!ngoRecord) {
+        return res.status(404).json({ success: false, message: "Registered NGO not found for this request." });
       }
+      if (!ngoRecord.verified) {
+        return res.status(403).json({ success: false, message: "Only verified NGOs can receive donation requests." });
+      }
+      ngoId = ngoRecord._id;
+      orgEmail = ngoRecord.email;
+      targetOrg.orgEmail = orgEmail;
     }
 
     const donorLat = donation.donorLat || SERVICE_CENTERS[areaCheck.city]?.lat || 12.8342;
@@ -103,9 +120,10 @@ router.post("/", async (req, res) => {
         phone: targetOrg.phone || "",
         lat: targetLat,
         lng: targetLng,
-        verified: Boolean(targetOrg.verified),
+        verified: wantsNgoTarget ? true : Boolean(targetOrg.verified),
       },
       foodName: donation.foodName,
+      foodCategory: donation.foodCategory || "",
       quantity: donation.quantity,
       unit: donation.unit,
       foodType: donation.foodType,
@@ -137,6 +155,26 @@ router.post("/", async (req, res) => {
       },
       updatedAt: new Date(),
     });
+
+    if (ngoId) {
+      roleDb.recordNgoDonation({
+        ngoId,
+        orgName: targetOrg.orgName,
+        donation,
+        requestId: request._id,
+        status: "Pending",
+        distanceKm,
+      }).catch(() => {});
+      roleDb.updateNgoStats({
+        ngoId,
+        email: orgEmail,
+        orgName: targetOrg.orgName,
+        status: "Pending",
+        unit: donation.unit,
+        quantity: donation.quantity,
+      }).catch(() => {});
+    }
+    roleDb.recordDonorDonation(donation).catch(() => {});
 
     // Notify target organization if registered with an email
     if (orgEmail) {
@@ -201,6 +239,7 @@ router.get("/ngo", async (req, res) => {
     const ngoCity = ngoRecord?.city || authUser?.city || "Kanchipuram";
     const ngoLat = ngoRecord?.lat || SERVICE_CENTERS[ngoCity]?.lat || 12.8342;
     const ngoLng = ngoRecord?.lng || SERVICE_CENTERS[ngoCity]?.lng || 79.7036;
+    const isVerifiedNgo = userRole === "admin" || !ngoRecord || Boolean(ngoRecord.verified);
 
     // Build filter for requests targeted at this NGO (Admins see all NGO/org requests)
     let requestFilter = {};
@@ -228,12 +267,17 @@ router.get("/ngo", async (req, res) => {
 
     // Available donations pool in Sriperumbudur & Kanchipuram ONLY
     // Excludes Accepted, Completed, Cancelled, Rejected donations (and anything already accepted!)
-    const availableRaw = await Donation.find({
+    const availableFilter = {
       status: { $in: ["Available", "posted"] },
       "acceptedBy.acceptedAt": { $exists: false },
-    })
-      .sort({ createdAt: -1 })
-      .lean();
+      matchingRoute: { $ne: "external" },
+    };
+    if (ngoRecord?._id) {
+      availableFilter["rejections.ngoId"] = { $ne: ngoRecord._id };
+    }
+    const availableRaw = isVerifiedNgo
+      ? await Donation.find(availableFilter).sort({ createdAt: -1 }).lean()
+      : [];
 
     const availableDonations = availableRaw.map(d => {
       const dLat = d.donorLat || SERVICE_CENTERS[d.city]?.lat || 12.8342;
@@ -290,11 +334,18 @@ router.patch("/:id/respond", async (req, res) => {
     const responderEmail = req.authUser?.email || request.targetOrg.orgEmail || "";
 
     if (action === "accept") {
-      // Verify NGO is verified
+      let verifiedNgo = null;
       if (req.authUser?.role === "ngo") {
-        const ngoRec = await NGO.findOne({ email: (req.authUser.email || "").toLowerCase() }).lean();
-        if (!ngoRec?.verified) {
+        verifiedNgo = await findNgoByIdentifier({
+          ngoId: req.authUser.id,
+          email: req.authUser.email,
+          orgName: req.authUser.orgName,
+        });
+        if (!verifiedNgo?.verified) {
           return res.status(403).json({ success: false, message: "Only verified NGOs can accept donations." });
+        }
+        if (request.targetOrg.ngoId && String(request.targetOrg.ngoId) !== String(verifiedNgo._id)) {
+          return res.status(403).json({ success: false, message: "This donation request is not assigned to your organization." });
         }
       }
       const claimedDonation = await Donation.findOneAndUpdate(
@@ -310,7 +361,10 @@ router.patch("/:id/respond", async (req, res) => {
               orgName: request.targetOrg.orgName,
               orgType: request.targetOrg.orgType,
               orgEmail: responderEmail,
-              ngoId: request.targetOrg.ngoId || undefined,
+              address: request.targetOrg.address || verifiedNgo?.pickupAddress || "",
+              phone: request.targetOrg.phone || verifiedNgo?.phone || "",
+              contact: verifiedNgo?.name || request.targetOrg.orgName,
+              ngoId: request.targetOrg.ngoId || verifiedNgo?._id || undefined,
               receiverId: request.targetOrg.receiverId || undefined,
               placeId: request.targetOrg.placeId || "",
               acceptedAt: new Date(),
@@ -375,6 +429,27 @@ router.patch("/:id/respond", async (req, res) => {
         relatedRequestId: request._id,
       }).catch(() => {});
 
+      if (request.targetOrg.ngoId || verifiedNgo?._id) {
+        const ngoId = request.targetOrg.ngoId || verifiedNgo?._id;
+        roleDb.recordNgoDonation({
+          ngoId,
+          orgName: request.targetOrg.orgName,
+          donation: claimedDonation,
+          requestId: request._id,
+          status: "Accepted",
+          responseNote: request.responseNote,
+        }).catch(() => {});
+        roleDb.updateNgoStats({
+          ngoId,
+          email: request.targetOrg.orgEmail || responderEmail,
+          orgName: request.targetOrg.orgName,
+          status: "Accepted",
+          unit: claimedDonation.unit,
+          quantity: claimedDonation.quantity,
+        }).catch(() => {});
+      }
+      roleDb.recordDonorDonation(claimedDonation).catch(() => {});
+
       return res.json({
         success: true,
         message: "Donation request accepted.",
@@ -432,19 +507,32 @@ router.post("/accept-available/:donationId", async (req, res) => {
       return res.status(403).json({ success: false, message: "Only NGOs or Admins can accept donations." });
     }
 
-    const ngoEmail = (req.authUser?.email || req.body.ngoEmail || "").toLowerCase().trim();
-    const ngoRecord = ngoEmail ? await NGO.findOne({ email: ngoEmail }).lean().catch(() => null) : null;
+    const ngoRecord = await findNgoByIdentifier({
+      ngoId: req.authUser?.id,
+      email: req.authUser?.email || req.body.ngoEmail,
+      orgName: req.authUser?.orgName || req.body.orgName,
+    });
+    if ((req.authUser?.role || "").toLowerCase() === "ngo") {
+      if (!ngoRecord?.verified) {
+        return res.status(403).json({ success: false, message: "Only verified NGOs can accept donations." });
+      }
+    }
+    const ngoEmail = (ngoRecord?.email || req.authUser?.email || req.body.ngoEmail || "").toLowerCase().trim();
     const orgName = ngoRecord?.orgName || req.authUser?.orgName || req.body.orgName || req.authUser?.name || "Verified NGO";
     const ngoCity = ngoRecord?.city || req.authUser?.city || "Kanchipuram";
     const ngoLat = ngoRecord?.lat || SERVICE_CENTERS[ngoCity]?.lat || 12.8342;
     const ngoLng = ngoRecord?.lng || SERVICE_CENTERS[ngoCity]?.lng || 79.7036;
 
+    const claimFilter = {
+      _id: req.params.donationId,
+      status: { $in: ["Available", "posted"] },
+      matchingRoute: { $ne: "external" },
+    };
+    if (ngoRecord?._id) claimFilter["rejections.ngoId"] = { $ne: ngoRecord._id };
+
     // Atomically lock Available donation
     const claimedDonation = await Donation.findOneAndUpdate(
-      {
-        _id: req.params.donationId,
-        status: { $in: ["Available", "posted"] },
-      },
+      claimFilter,
       {
         $set: {
           status: "Accepted",
@@ -452,6 +540,9 @@ router.post("/accept-available/:donationId", async (req, res) => {
             orgName,
             orgType: "ngo",
             orgEmail: ngoEmail,
+            address: ngoRecord?.pickupAddress || "",
+            phone: ngoRecord?.phone || req.authUser?.phone || "",
+            contact: ngoRecord?.name || orgName,
             ngoId: ngoRecord?._id || undefined,
             acceptedAt: new Date(),
           },
@@ -520,9 +611,153 @@ router.post("/accept-available/:donationId", async (req, res) => {
       relatedRequestId: request._id,
     }).catch(() => {});
 
+    if (ngoRecord?._id) {
+      roleDb.recordNgoDonation({
+        ngoId: ngoRecord._id,
+        orgName,
+        donation: claimedDonation,
+        requestId: request._id,
+        status: "Accepted",
+      }).catch(() => {});
+      roleDb.updateNgoStats({
+        ngoId: ngoRecord._id,
+        email: ngoEmail,
+        orgName,
+        status: "Accepted",
+        unit: claimedDonation.unit,
+        quantity: claimedDonation.quantity,
+      }).catch(() => {});
+    }
+    roleDb.recordDonorDonation(claimedDonation).catch(() => {});
+
     res.json({ success: true, message: "Donation accepted!", request, donation: claimedDonation });
   } catch (err) {
     console.error("Accept available error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ── POST /api/donation-requests/reject-available/:donationId — NGO declines an Available donation ──
+router.post("/reject-available/:donationId", async (req, res) => {
+  try {
+    const role = (req.authUser?.role || "").toLowerCase();
+    if (!["ngo", "admin"].includes(role)) {
+      return res.status(403).json({ success: false, message: "Only NGOs or Admins can reject donations." });
+    }
+
+    const ngoRecord = await findNgoByIdentifier({
+      ngoId: req.authUser?.id,
+      email: req.authUser?.email || req.body.ngoEmail,
+      orgName: req.authUser?.orgName || req.body.orgName,
+    });
+    if (role === "ngo" && !ngoRecord?.verified) {
+      return res.status(403).json({ success: false, message: "Only verified NGOs can respond to donations." });
+    }
+    if (role === "ngo" && !ngoRecord?._id) {
+      return res.status(403).json({ success: false, message: "NGO profile not found." });
+    }
+
+    const donation = await Donation.findById(req.params.donationId);
+    if (!donation) {
+      return res.status(404).json({ success: false, message: "Donation not found." });
+    }
+    if (donation.status !== "Available" && donation.status !== "posted") {
+      return res.status(409).json({ success: false, message: `Donation is already ${donation.status}.` });
+    }
+    if (donation.matchingRoute === "external") {
+      return res.status(400).json({ success: false, message: "External temple/hospital listings cannot be accepted through FoodShare." });
+    }
+    if (ngoRecord?._id && (donation.rejections || []).some(r => String(r.ngoId) === String(ngoRecord._id))) {
+      return res.status(409).json({ success: false, message: "Your organization already declined this donation." });
+    }
+
+    const orgName = ngoRecord?.orgName || req.authUser?.orgName || req.authUser?.name || "NGO";
+    const orgEmail = ngoRecord?.email || req.authUser?.email || "";
+    const responseNote = req.body.responseNote || "Not needed by this organization.";
+
+    if (ngoRecord?._id) {
+      await Donation.findByIdAndUpdate(donation._id, {
+        $push: {
+          rejections: {
+            ngoId: ngoRecord._id,
+            orgName,
+            orgEmail,
+            rejectedAt: new Date(),
+            reason: responseNote,
+          },
+        },
+      });
+    }
+
+    const request = await DonationRequest.create({
+      donation: donation._id,
+      donorUserId: donation.donorUserId,
+      donorName: donation.donorName,
+      donorEmail: donation.donorEmail,
+      donorPhone: donation.donorPhone,
+      targetOrg: {
+        source: "ngo",
+        ngoId: ngoRecord?._id,
+        orgName,
+        orgType: "ngo",
+        orgEmail,
+        address: ngoRecord?.pickupAddress || "",
+        city: ngoRecord?.city || donation.city,
+        phone: ngoRecord?.phone || "",
+        lat: ngoRecord?.lat,
+        lng: ngoRecord?.lng,
+        verified: Boolean(ngoRecord?.verified),
+      },
+      foodName: donation.foodName,
+      foodCategory: donation.foodCategory || "",
+      quantity: donation.quantity,
+      unit: donation.unit,
+      foodType: donation.foodType,
+      pickupAddress: donation.pickupAddress,
+      city: donation.city,
+      donorLat: donation.donorLat,
+      donorLng: donation.donorLng,
+      distanceKm: ngoRecord?.lat && donation.donorLat
+        ? haversineKm(ngoRecord.lat, ngoRecord.lng, donation.donorLat, donation.donorLng)
+        : 0,
+      requestType: "need_check",
+      message: "NGO reviewed an available donation and declined it.",
+      status: "Rejected",
+      respondedBy: orgName,
+      respondedAt: new Date(),
+      responseNote,
+    });
+
+    if (ngoRecord?._id) {
+      roleDb.recordNgoDonation({
+        ngoId: ngoRecord._id,
+        orgName,
+        donation,
+        requestId: request._id,
+        status: "Rejected",
+        responseNote,
+      }).catch(() => {});
+      roleDb.updateNgoStats({
+        ngoId: ngoRecord._id,
+        email: orgEmail,
+        orgName,
+        status: "Rejected",
+      }).catch(() => {});
+    }
+
+    await Notification.create({
+      recipientEmail: donation.donorEmail,
+      recipientRole: "donor",
+      title: "Donation Declined by NGO",
+      message: `${orgName} declined your available donation of ${donation.foodName}. It remains available for other verified NGOs.`,
+      type: "rejected",
+      relatedDonationId: donation._id,
+      relatedRequestId: request._id,
+    }).catch(() => {});
+
+    res.json({ success: true, message: "Donation rejected by your organization.", request });
+  } catch (err) {
+    console.error("Reject available error:", err);
     res.status(500).json({ success: false, message: err.message });
   }
 });

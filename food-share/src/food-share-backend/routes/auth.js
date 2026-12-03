@@ -12,6 +12,7 @@ const {
   validateServiceArea,
   SERVICE_CENTERS,
 } = require("../utils/locationGuard");
+const roleDb = require("../utils/roleDatabases");
 
 const router = express.Router();
 
@@ -280,6 +281,8 @@ router.post("/register", async (req, res) => {
         urgency: urgency || "medium",
         daysActive: parseInt(daysActive) || 7,
         message: message || "",
+        acceptedFoodTypes: Array.isArray(req.body.acceptedFoodTypes) ? req.body.acceptedFoodTypes : [],
+        verificationStatus: "pending",
         role: "ngo",
       });
 
@@ -317,6 +320,32 @@ router.post("/register", async (req, res) => {
       );
     }
 
+    // Mirror profile into the role-specific database.
+    if (assignedRole === "donor") {
+      roleDb.upsertDonorProfile({
+        donorId: createdRecord._id,
+        name: createdRecord.name,
+        email: cleanEmail,
+        phone: cleanPhone,
+        address: createdRecord.address || createdRecord.pickupAddress || "",
+        city: createdRecord.city || resolvedCity,
+      }).catch(err => console.warn("Donor DB mirror warning:", err.message));
+    } else {
+      roleDb.upsertNgoProfile({
+        ngoId: createdRecord._id,
+        orgName: createdRecord.orgName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        address: createdRecord.pickupAddress || "",
+        city: createdRecord.city || resolvedCity,
+        serviceArea: createdRecord.city || resolvedCity,
+        lat: createdRecord.lat,
+        lng: createdRecord.lng,
+        verified: false,
+        verificationStatus: "pending",
+      }).catch(err => console.warn("NGO DB mirror warning:", err.message));
+    }
+
     // 8. Generate JWT.
     const token = sign(createdRecord._id);
 
@@ -332,6 +361,7 @@ router.post("/register", async (req, res) => {
         orgName: createdRecord.orgName || "",
         city: createdRecord.city || resolvedCity,
         verified: Boolean(createdRecord.verified),
+        verificationStatus: createdRecord.verificationStatus || "pending",
         pickupAddress: createdRecord.pickupAddress || "",
       },
     });
@@ -453,6 +483,7 @@ router.post("/login", async (req, res) => {
           orgName: ngoUser.orgName,
           city: ngoUser.city,
           verified: Boolean(ngoUser.verified),
+          verificationStatus: ngoUser.verificationStatus || (ngoUser.verified ? "verified" : "pending"),
           pickupAddress: ngoUser.pickupAddress || "",
           peopleCount: ngoUser.peopleCount || 0,
         },

@@ -5,7 +5,6 @@ import {
   fetchVerifiedNgos,
   fetchMyDonations,
   fetchDonorRequests,
-  sendDonationRequest,
   updateDonationStatus,
   completeDonationRequest,
   fetchNotifications,
@@ -39,10 +38,6 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount]   = useState(0);
 
-  // Modal state for "Donate to this Organization"
-  const [modalOrg, setModalOrg]         = useState(null);
-  const [selectedDonationId, setSelectedDonationId] = useState("");
-  const [sendingReq, setSendingReq]     = useState(false);
   const [feedbackMsg, setFeedbackMsg]   = useState(null);
 
   const loadOrganizations = async (city = selectedCity, addr = addressSearch) => {
@@ -110,49 +105,6 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
     return () => clearInterval(interval);
   }, [user?.email]);
 
-  const openDonateModal = (org) => {
-    setModalOrg(org);
-    const eligible = myDonations.filter(d => ["Available", "Rejected"].includes(d.status));
-    setSelectedDonationId(eligible[0]?._id || "");
-  };
-
-  const handleSendRequest = async () => {
-    if (!modalOrg || !selectedDonationId) return;
-    setSendingReq(true);
-    setFeedbackMsg(null);
-    try {
-      const res = await sendDonationRequest({
-        donationId: selectedDonationId,
-        targetOrg: {
-          source: modalOrg.isExternal ? "google_places" : modalOrg.source || "ngo",
-          ngoId: modalOrg.ngoId || undefined,
-          receiverId: modalOrg.receiverId || undefined,
-          placeId: modalOrg.placeId || "",
-          orgName: modalOrg.name,
-          orgType: modalOrg.type,
-          orgEmail: modalOrg.orgEmail || "",
-          address: modalOrg.address || modalOrg.city,
-          city: modalOrg.city || selectedCity,
-          phone: modalOrg.phone || "",
-          lat: modalOrg.lat,
-          lng: modalOrg.lng,
-          verified: Boolean(modalOrg.verified),
-        },
-      });
-      if (res.success) {
-        setFeedbackMsg({ type: "success", text: `✅ Donation request sent to ${modalOrg.name}! Track status below.` });
-        setModalOrg(null);
-        await loadDonorTracking();
-        setActiveTab("status");
-      } else {
-        setFeedbackMsg({ type: "error", text: res.message || "Could not send request." });
-      }
-    } catch (err) {
-      setFeedbackMsg({ type: "error", text: "Server error while sending request." });
-    }
-    setSendingReq(false);
-  };
-
   const handleDonationAction = async (donationId, newStatus) => {
     try {
       const res = await updateDonationStatus(donationId, newStatus);
@@ -195,7 +147,6 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
 
   const filteredNgos = verifiedNgos.filter(matches).sort((a, b) => a.distanceKm - b.distanceKm);
   const filteredExternal = externalOrgs.filter(matches).sort((a, b) => a.distanceKm - b.distanceKm);
-  const eligibleDonations = myDonations.filter(d => ["Available", "Rejected"].includes(d.status));
 
   const renderOrgCard = (org) => {
     const ico = org.type === "ngo" ? "🏛️" : org.type === "temple" ? "🛕" : "🏥";
@@ -242,20 +193,17 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
           </div>
         </div>
 
-        <Btn
-          onClick={() => openDonateModal(org)}
-          style={{
-            background: gradAccent,
-            color: C.white,
-            padding: "11px 18px",
-            borderRadius: 12,
-            fontSize: 13,
-            width: "100%",
-            boxShadow: `0 4px 16px ${C.pink}33`,
-          }}
-        >
-          🍲 Donate to this Organization
-        </Btn>
+        <div style={{
+          background: C.purplePale,
+          color: C.purple,
+          padding: "11px 18px",
+          borderRadius: 12,
+          fontSize: 13,
+          fontWeight: 700,
+          textAlign: "center",
+        }}>
+          {org.isExternal ? "Contact directly to confirm acceptance" : "Matched automatically for fresh donations"}
+        </div>
       </div>
     );
   };
@@ -548,6 +496,10 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
                           {d.acceptedBy?.orgName && (
                             <div style={{ background: "#E8F5E9", borderRadius: 10, padding: "10px 14px", fontSize: 13, color: "#2E7D32", fontWeight: 600, marginBottom: 10 }}>
                               ✅ Accepted by <strong>{d.acceptedBy.orgName}</strong>
+                              {d.acceptedBy.address && <div style={{ fontWeight: 500, marginTop: 3 }}>📍 {d.acceptedBy.address}</div>}
+                              {(d.acceptedBy.phone || d.acceptedBy.contact) && (
+                                <div style={{ fontWeight: 500 }}>📞 {d.acceptedBy.phone || d.acceptedBy.contact}</div>
+                              )}
                             </div>
                           )}
 
@@ -573,40 +525,8 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
                             </div>
                           )}
 
-                          {/* Donor Workflow Actions */}
-                          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                            {["Available", "Rejected"].includes(d.status) && (
-                              <Btn
-                                onClick={() => setActiveTab("orgs")}
-                                style={{ background: gradAccent, color: C.white, padding: "8px 16px", borderRadius: 10, fontSize: 12 }}
-                              >
-                                Send Request to an Organization →
-                              </Btn>
-                            )}
-                            {d.status === "Rejected" && (
-                              <Btn
-                                onClick={() => handleDonationAction(d._id, "Available")}
-                                style={{ background: C.purplePale, color: C.purple, padding: "8px 16px", borderRadius: 10, fontSize: 12 }}
-                              >
-                                Make Available Again
-                              </Btn>
-                            )}
-                            {d.status === "Accepted" && (
-                              <Btn
-                                onClick={() => acceptedReq ? handleCompleteRequest(acceptedReq._id) : handleDonationAction(d._id, "Completed")}
-                                style={{ background: "#4A148C", color: C.white, padding: "8px 16px", borderRadius: 10, fontSize: 12 }}
-                              >
-                                🎉 Mark Handover Completed
-                              </Btn>
-                            )}
-                            {["Available", "Pending"].includes(d.status) && (
-                              <Btn
-                                onClick={() => handleDonationAction(d._id, "Cancelled")}
-                                style={{ background: "#FFEBEE", color: "#C62828", padding: "8px 16px", borderRadius: 10, fontSize: 12 }}
-                              >
-                                ✕ Cancel Donation
-                              </Btn>
-                            )}
+                          <div style={{ fontSize: 12, color: C.muted }}>
+                            Status is updated automatically when a verified NGO accepts or declines the donation.
                           </div>
                         </div>
                       );
@@ -619,79 +539,6 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
         </div>
       </div>
 
-      {/* ── MODAL: Select Available Food Donation & Send Request ── */}
-      {modalOrg && (
-        <div style={{
-          position: "fixed", inset: 0, zIndex: 500, background: "rgba(26,10,46,0.6)",
-          display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
-        }}>
-          <div style={{ background: C.white, borderRadius: 24, padding: "30px", maxWidth: 480, width: "100%", boxShadow: "0 24px 64px rgba(0,0,0,0.3)" }}>
-            <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark, marginBottom: 6 }}>
-              Donate to {modalOrg.name}
-            </h3>
-            <p style={{ fontSize: 13, color: C.muted, marginBottom: 18 }}>
-              📍 {modalOrg.address || modalOrg.city} · {modalOrg.distanceKm} km away
-            </p>
-
-            {eligibleDonations.length === 0 ? (
-              <div style={{ background: C.purplePale, borderRadius: 14, padding: "18px", textAlign: "center", marginBottom: 18 }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: C.dark, marginBottom: 6 }}>
-                  No Available food donations found
-                </div>
-                <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>
-                  Add a food donation first (or save one as Available) to send a request to this organization.
-                </div>
-                <Btn
-                  onClick={() => { setModalOrg(null); navigate("/donor-register"); }}
-                  style={{ background: gradAccent, color: C.white, padding: "10px 20px", borderRadius: 50, fontSize: 13 }}
-                >
-                  + Add Food Donation Now
-                </Btn>
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
-                <label style={{ fontSize: 13, fontWeight: 600, color: C.mid }}>Select an available food donation:</label>
-                {eligibleDonations.map(d => (
-                  <div
-                    key={d._id}
-                    onClick={() => setSelectedDonationId(d._id)}
-                    style={{
-                      padding: "12px 14px", borderRadius: 12, cursor: "pointer",
-                      background: selectedDonationId === d._id ? C.purplePale : C.offWhite,
-                      border: `2px solid ${selectedDonationId === d._id ? C.purple : `${C.purpleLight}44`}`,
-                    }}
-                  >
-                    <div style={{ fontWeight: 700, fontSize: 14, color: C.dark }}>
-                      🍱 {d.foodName} ({d.quantity} {d.unit})
-                    </div>
-                    <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>
-                      📍 {d.pickupAddress} · Status: {d.status}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-              <Btn
-                onClick={() => setModalOrg(null)}
-                style={{ background: C.purplePale, color: C.purple, padding: "11px 20px", borderRadius: 12, fontSize: 13 }}
-              >
-                Close
-              </Btn>
-              {eligibleDonations.length > 0 && (
-                <Btn
-                  disabled={!selectedDonationId || sendingReq}
-                  onClick={handleSendRequest}
-                  style={{ background: gradAccent, color: C.white, padding: "11px 22px", borderRadius: 12, fontSize: 13 }}
-                >
-                  {sendingReq ? "Sending…" : "🚀 Send Donation Request"}
-                </Btn>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

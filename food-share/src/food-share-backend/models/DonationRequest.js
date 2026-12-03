@@ -30,6 +30,7 @@ const donationRequestSchema = new mongoose.Schema({
 
   // Snapshot of donation details for fast rendering
   foodName:      { type: String, required: true },
+  foodCategory:  { type: String, default: "" },
   quantity:      { type: Number, required: true },
   unit:          { type: String, default: "kg" },
   foodType:      { type: String, default: "veg" },
@@ -38,6 +39,13 @@ const donationRequestSchema = new mongoose.Schema({
   donorLat:      { type: Number },
   donorLng:      { type: Number },
   distanceKm:    { type: Number, default: 0 },
+
+  requestType: {
+    type: String,
+    enum: ["suggestion", "need_check", "available_claim"],
+    default: "suggestion",
+  },
+  message: { type: String, default: "" },
 
   status: {
     type: String,

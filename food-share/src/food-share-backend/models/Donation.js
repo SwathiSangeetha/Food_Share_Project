@@ -9,6 +9,7 @@ const donationSchema = new mongoose.Schema({
 
   // Food info
   foodName:     { type: String, required: true },
+  foodCategory: { type: String, default: "" },
   foodItems:    {
     type: [
       {
@@ -22,6 +23,7 @@ const donationSchema = new mongoose.Schema({
   quantity:     { type: Number, required: true },
   unit:         { type: String, default: "kg" },
   foodType:     { type: String, enum: ["veg", "nonveg"], default: "veg" },
+  foodCondition:{ type: String, enum: ["Fresh", "Spoiled"], default: "Fresh" },
   cookedAt:     { type: Date, required: true },
 
   // Location (restricted to Sriperumbudur & Kanchipuram)
@@ -58,6 +60,9 @@ const donationSchema = new mongoose.Schema({
     orgName:    { type: String, default: "" },
     orgType:    { type: String, default: "" },
     orgEmail:   { type: String, default: "" },
+    address:    { type: String, default: "" },
+    phone:      { type: String, default: "" },
+    contact:    { type: String, default: "" },
     ngoId:      { type: mongoose.Schema.Types.ObjectId, ref: "NGO" },
     receiverId: { type: mongoose.Schema.Types.ObjectId, ref: "Receiver" },
     placeId:    { type: String, default: "" },
@@ -65,6 +70,22 @@ const donationSchema = new mongoose.Schema({
   },
 
   // Two-way workflow statuses + legacy values for backwards compatibility
+  matchingRoute: {
+    type: String,
+    enum: ["ngo", "ngo_enquiry", "external", "available", ""],
+    default: "",
+  },
+  rejections: {
+    type: [
+      {
+        ngoId: { type: mongoose.Schema.Types.ObjectId, ref: "NGO" },
+        orgName: String,
+        orgEmail: String,
+        rejectedAt: { type: Date, default: Date.now },
+      },
+    ],
+    default: [],
+  },
   status: {
     type: String,
     enum: [

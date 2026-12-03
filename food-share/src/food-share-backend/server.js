@@ -221,6 +221,21 @@ app.use(
     require("./routes/certificates")
 );
 
+app.use(
+    "/api/requirements",
+    require("./routes/requirements")
+);
+
+app.use(
+    "/api/ngos",
+    require("./routes/ngos")
+);
+
+app.use(
+    "/api/admin",
+    require("./routes/admin")
+);
+
 // ==========================================
 // 9. NOT FOUND HANDLER
 // ==========================================

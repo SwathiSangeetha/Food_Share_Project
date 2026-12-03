@@ -7,6 +7,7 @@ const {
   buildCityRegex,
   SERVICE_CENTERS,
 } = require("../utils/locationGuard");
+const { evaluateNgos } = require("../utils/ngoMatcher");
 
 const router = express.Router();
 
@@ -44,9 +45,71 @@ function mlScore(receiver, donorLat, donorLng, qty, foodType) {
 }
 
 // ── GET /api/receivers/verified-ngos ──────────────────────────
-// Returns ONLY registered and verified NGOs in Sriperumbudur & Kanchipuram
+// Returns ONLY registered and verified NGOs in Sriperumbudur & Kanchipuram.
 // Kept cleanly separate from externally discovered Google Places temples & hospitals.
 router.get("/verified-ngos", async (req, res) => {
+  try {
+    const {
+      lat,
+      lng,
+      qty,
+      quantity,
+      unit,
+      foodType = "veg",
+      foodName = "",
+      city,
+    } = req.query;
+
+    const areaCheck = validateServiceArea({
+      city: city || undefined,
+      lat: lat ? Number(lat) : undefined,
+      lng: lng ? Number(lng) : undefined,
+    });
+
+    if (!areaCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: areaCheck.message,
+        ngos: [],
+      });
+    }
+
+    const donorLat = lat ? Number(lat) : areaCheck.lat;
+    const donorLng = lng ? Number(lng) : areaCheck.lng;
+    const donationQuantity = Number(quantity ?? qty) || 0;
+    const hasDonationCriteria = Boolean(unit && donationQuantity > 0);
+
+    const evaluated = await evaluateNgos({
+      donorLat,
+      donorLng,
+      quantity: donationQuantity,
+      unit,
+      foodName,
+      foodType,
+      city: areaCheck.city,
+    });
+
+    const ngos = evaluated.map(n => ({
+      ...n,
+      eligible: hasDonationCriteria ? n.eligible : true,
+      matchReasons: hasDonationCriteria ? n.matchReasons : undefined,
+    }));
+
+    res.json({
+      success: true,
+      count: ngos.length,
+      serviceArea: ["Sriperumbudur", "Kanchipuram"],
+      ngos,
+    });
+  } catch (err) {
+    console.error("Verified NGOs fetch error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Legacy implementation retained below for reference but superseded by the matcher above.
+// ── GET /api/receivers/verified-ngos (legacy) ─────────────────
+router.get("/verified-ngos-legacy", async (req, res) => {
   try {
     const { lat, lng, qty, foodType, city } = req.query;
 

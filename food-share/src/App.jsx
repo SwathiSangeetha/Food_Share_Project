@@ -6,6 +6,7 @@ import DonorRegister     from "./pages/DonorRegister";
 import MatchResult       from "./pages/MatchResult";
 import LoginPage         from "./pages/LoginPage";
 import AdminCertificates from "./pages/AdminCertificates";
+import AdminDashboard   from "./pages/AdminDashboard";
 import DonorViewNGO      from "./pages/DonorViewNGO";
 import NGOViewDonations  from "./pages/NGOViewDonations";
 
@@ -33,8 +34,8 @@ function normalizePath(path) {
     "/login": "/",
     "/auth": "/",
     "/admin": "/admin-dashboard",
-    "/admin-certs": "/admin-dashboard",
     "/admin-dashboard": "/admin-dashboard",
+    "/admin-certs": "/admin-certs",
     "/ngo": "/ngo-register",
     "/ngo-register": "/ngo-register",
     "/view-donations": "/view-donations",
@@ -183,7 +184,7 @@ function AppContent() {
       return;
     }
 
-    if (currentPath === "/admin-dashboard" && role !== "admin") {
+    if (["/admin-dashboard", "/admin-certs"].includes(currentPath) && role !== "admin") {
       navigate("/home", null, true);
       return;
     }
@@ -230,6 +231,16 @@ function AppContent() {
 
   // ---------------- ADMIN DASHBOARD ----------------
   if (currentPath === "/admin-dashboard" && role === "admin") {
+    return (
+      <AdminDashboard
+        navigate={navigate}
+        user={user}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (currentPath === "/admin-certs" && role === "admin") {
     return (
       <AdminCertificates
         navigate={navigate}

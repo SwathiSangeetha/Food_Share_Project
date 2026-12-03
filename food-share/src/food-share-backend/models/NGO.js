@@ -18,7 +18,12 @@ const ngoSchema = new mongoose.Schema({
   urgency:       { type: String, default: "medium" },
   daysActive:    { type: Number, default: 7 },
   message:       { type: String, default: "" },
+  acceptedFoodTypes: { type: [String], default: [] },
   verified:      { type: Boolean, default: false },
+  verificationStatus: { type: String, enum: ["pending", "verified", "rejected"], default: "pending" },
+  verificationNotes: { type: String, default: "" },
+  verifiedAt:    { type: Date },
+  reviewedBy:    { type: String, default: "" },
   certificateId: { type: mongoose.Schema.Types.ObjectId, ref: "Certificate" },
   createdAt:     { type: Date, default: Date.now },
 });

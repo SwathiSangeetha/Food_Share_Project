@@ -5,10 +5,14 @@ import {
   fetchNgoDonationsAndRequests,
   respondToDonationRequest,
   acceptAvailableDonation,
+  rejectAvailableDonation,
   completeDonationRequest,
   fetchNotifications,
   markAllNotificationsRead,
   postNeed,
+  submitFoodRequirement,
+  fetchNgoRequirements,
+  fetchMyNgoProfile,
 } from "../api";
 
 const STATUS_STYLE = {
@@ -20,11 +24,13 @@ const STATUS_STYLE = {
 };
 
 export default function NGOViewDonations({ navigate, user, onLogout }) {
-  const [activeTab, setActiveTab]       = useState("requests"); // requests | available | need
+  const [activeTab, setActiveTab]       = useState("requests"); // requests | available | requirements
   const [statusFilter, setStatusFilter] = useState("all");
   const [requests, setRequests]         = useState([]);
   const [availableDonations, setAvailableDonations] = useState([]);
   const [ngoInfo, setNgoInfo]           = useState(null);
+  const [ngoProfile, setNgoProfile]     = useState(null);
+  const [requirements, setRequirements] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount]   = useState(0);
   const [loading, setLoading]           = useState(true);
@@ -32,28 +38,37 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
   const [notesMap, setNotesMap]         = useState({});
   const [bannerMsg, setBannerMsg]       = useState(null);
 
-  // Need posting form
-  const [needMsg, setNeedMsg]           = useState("");
-  const [peopleCount, setPeopleCount]   = useState(user?.peopleCount || 100);
-  const [urgency, setUrgency]           = useState("medium");
-  const [postingNeed, setPostingNeed]   = useState(false);
+  // Food requirement form
+  const [reqQuantity, setReqQuantity]   = useState("");
+  const [reqUnit, setReqUnit]           = useState("kg");
+  const [reqPeople, setReqPeople]       = useState("");
+  const [reqAddress, setReqAddress]     = useState("");
+  const [reqCity, setReqCity]           = useState(user?.city || "Kanchipuram");
+  const [reqDetails, setReqDetails]     = useState("");
+  const [reqLat, setReqLat]             = useState(null);
+  const [reqLng, setReqLng]             = useState(null);
+  const [postingReq, setPostingReq]     = useState(false);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [ngoRes, notifRes] = await Promise.all([
+      const [ngoRes, notifRes, profileRes, reqRes] = await Promise.all([
         fetchNgoDonationsAndRequests({
           email: user?.email,
           orgName: user?.orgName || user?.name,
           role: user?.role,
         }),
         fetchNotifications(user?.email),
+        fetchMyNgoProfile().catch(() => null),
+        fetchNgoRequirements().catch(() => null),
       ]);
       if (ngoRes.success) {
         setRequests(ngoRes.requests || []);
         setAvailableDonations(ngoRes.availableDonations || []);
         if (ngoRes.ngoInfo) setNgoInfo(ngoRes.ngoInfo);
       }
+      if (profileRes?.success && profileRes.ngo) setNgoProfile(profileRes.ngo);
+      if (reqRes?.success) setRequirements(reqRes.requirements || []);
       if (notifRes.success) {
         setNotifications(notifRes.notifications || []);
         setUnreadCount(notifRes.unreadCount || 0);
@@ -138,27 +153,53 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
     setActionId(null);
   };
 
-  const handlePostNeed = async (e) => {
-    e.preventDefault();
-    setPostingNeed(true);
-    const city = user?.city || ngoInfo?.city || "Kanchipuram";
-    const postData = {
-      ngoName: user?.orgName || user?.name || "Partner NGO",
-      type: "ngo",
-      message: needMsg || `${user?.orgName || "We"} require fresh food for ${peopleCount} people today.`,
-      location: city,
-      city,
-      urgency,
-      peopleCount: parseInt(peopleCount) || 100,
-      contact: user?.phone || "—",
-    };
+  const handleRejectAvailable = async (donationId) => {
+    setActionId(donationId);
+    setBannerMsg(null);
     try {
-      await postNeed(postData);
-    } catch (_) {}
-    store.addNeedPost(postData);
-    setPostingNeed(false);
-    setNeedMsg("");
-    setBannerMsg({ type: "success", text: `📢 Need post published to the ${city} live feed!` });
+      const res = await rejectAvailableDonation(donationId, {
+        ngoEmail: user?.email,
+        orgName: user?.orgName || user?.name,
+        responseNote: "Not needed by this organization.",
+      });
+      setBannerMsg(res.success
+        ? { type: "success", text: "Donation declined. Donor notified; it remains available for other NGOs." }
+        : { type: "error", text: res.message || "Could not reject donation." });
+      await loadData();
+    } catch (err) {
+      setBannerMsg({ type: "error", text: "Server error while rejecting donation." });
+    }
+    setActionId(null);
+  };
+
+  const handleSubmitRequirement = async (e) => {
+    e.preventDefault();
+    setPostingReq(true);
+    setBannerMsg(null);
+    try {
+      const res = await submitFoodRequirement({
+        foodName: "Mixed / As per donor offers",
+        requiredQuantity: Number(reqQuantity),
+        unit: reqUnit,
+        peopleCount: Number(reqPeople),
+        pickupAddress: reqAddress,
+        city: reqCity,
+        lat: reqLat ?? ngoProfile?.lat,
+        lng: reqLng ?? ngoProfile?.lng,
+        details: reqDetails,
+        active: true,
+      });
+      if (res.success) {
+        setBannerMsg({ type: "success", text: "Food requirement saved for smart matching." });
+        setReqQuantity(""); setReqPeople(""); setReqAddress(""); setReqDetails("");
+        await loadData();
+      } else {
+        setBannerMsg({ type: "error", text: res.message || "Could not save requirement." });
+      }
+    } catch (err) {
+      setBannerMsg({ type: "error", text: "Server error while saving requirement." });
+    }
+    setPostingReq(false);
   };
 
   const handleMarkNotificationsRead = async () => {
@@ -173,6 +214,7 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
 
   const pendingCount = requests.filter(r => r.status === "Pending").length;
   const acceptedCount = requests.filter(r => r.status === "Accepted").length;
+  const canAccept = user?.role === "admin" || Boolean(ngoInfo?.verified || ngoProfile?.verified);
 
   return (
     <>
@@ -250,14 +292,14 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
                 🍱 Available Pool ({availableDonations.length})
               </button>
               <button
-                onClick={() => setActiveTab("need")}
+                onClick={() => setActiveTab("requirements")}
                 style={{
                   padding: "10px 18px", borderRadius: 30, fontSize: 13, fontWeight: 700, cursor: "pointer", border: "none",
-                  background: activeTab === "need" ? gradAccent : C.purplePale,
-                  color: activeTab === "need" ? C.white : C.purple,
+                  background: activeTab === "requirements" ? gradAccent : C.purplePale,
+                  color: activeTab === "requirements" ? C.white : C.purple,
                 }}
               >
-                📢 Post Daily Need
+                📋 Food Requirements
               </button>
             </div>
 
@@ -279,6 +321,12 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
               border: `1px solid ${bannerMsg.type === "success" ? "#A5D6A7" : "#EF9A9A"}`,
             }}>
               {bannerMsg.text}
+            </div>
+          )}
+
+          {!canAccept && (
+            <div style={{ marginBottom: 18, padding: "14px 18px", borderRadius: 14, background: "#FFF8E1", border: "1px solid #FFE082", color: "#E65100", fontSize: 13, fontWeight: 600 }}>
+              ⏳ Your NGO verification is pending. You can view requests, but only verified NGOs can accept donations.
             </div>
           )}
 
@@ -354,7 +402,7 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
                         </div>
                       </div>
 
-                      {req.status === "Pending" && (
+                      {req.status === "Pending" && canAccept && (
                         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", paddingTop: 12, borderTop: `1px solid ${C.purpleLight}22` }}>
                           <input
                             type="text"
@@ -433,74 +481,105 @@ export default function NGOViewDonations({ navigate, user, onLogout }) {
                       </div>
                     </div>
 
-                    <Btn
-                      disabled={actionId === d._id}
-                      onClick={() => handleAcceptAvailable(d._id)}
-                      style={{ background: gradAccent, color: C.white, padding: "12px 24px", borderRadius: 12, fontSize: 14 }}
-                    >
-                      {actionId === d._id ? "Accepting…" : "✓ Accept Donation"}
-                    </Btn>
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                      <Btn
+                        disabled={!canAccept || actionId === d._id}
+                        onClick={() => handleAcceptAvailable(d._id)}
+                        style={{ background: gradAccent, color: C.white, padding: "12px 24px", borderRadius: 12, fontSize: 14 }}
+                      >
+                        {actionId === d._id ? "Working…" : "✓ Accept Donation"}
+                      </Btn>
+                      <Btn
+                        disabled={!canAccept || actionId === d._id}
+                        onClick={() => handleRejectAvailable(d._id)}
+                        style={{ background: "#C62828", color: C.white, padding: "12px 20px", borderRadius: 12, fontSize: 13 }}
+                      >
+                        ✕ Reject
+                      </Btn>
+                    </div>
                   </div>
                 ))
               )}
             </div>
           )}
 
-          {/* ── TAB 3: POST DAILY NEED ── */}
-          {activeTab === "need" && (
-            <div style={{ background: C.white, borderRadius: 22, padding: "30px 34px", boxShadow: "0 6px 24px rgba(0,0,0,0.03)" }}>
-              <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark, marginBottom: 8 }}>
-                📢 Broadcast Today's Food Requirement
-              </h3>
-              <p style={{ fontSize: 13, color: C.muted, marginBottom: 20 }}>
-                Post your food requirement to the Sriperumbudur & Kanchipuram Home Page live feed.
-              </p>
+          {/* ── TAB 3: FOOD REQUIREMENTS ── */}
+          {activeTab === "requirements" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+              <div style={{ background: C.white, borderRadius: 22, padding: "26px 30px", boxShadow: "0 6px 24px rgba(0,0,0,0.03)" }}>
+                <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark, marginBottom: 6 }}>
+                  📋 NGO Profile & Verification
+                </h3>
+                <div style={{ fontSize: 13, color: C.mid, marginBottom: 14 }}>
+                  {ngoProfile?.orgName || user?.orgName || user?.name} · {ngoProfile?.city || user?.city} ·{" "}
+                  <strong style={{ color: canAccept ? "#2E7D32" : "#E65100" }}>
+                    {canAccept ? "Verified" : "Verification Pending"}
+                  </strong>
+                </div>
+                {ngoProfile?.pickupAddress && <div style={{ fontSize: 12, color: C.muted }}>📍 {ngoProfile.pickupAddress}</div>}
+              </div>
 
-              <form onSubmit={handlePostNeed} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div style={{ background: C.white, borderRadius: 22, padding: "30px 34px", boxShadow: "0 6px 24px rgba(0,0,0,0.03)" }}>
+                <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark, marginBottom: 8 }}>
+                  🍲 Submit Food Requirement
+                </h3>
+                <p style={{ fontSize: 13, color: C.muted, marginBottom: 20 }}>
+                  These requirements are saved in MongoDB and used by the smart matching system for donor offers.
+                </p>
+
+                <form onSubmit={handleSubmitRequirement} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>People to feed today</label>
-                    <input
-                      type="number"
-                      value={peopleCount}
-                      onChange={e => setPeopleCount(e.target.value)}
-                      required
-                      style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14 }}
-                    />
+                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>Required Quantity *</label>
+                    <input type="number" min="0" step="any" value={reqQuantity} onChange={e => setReqQuantity(e.target.value)} required style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14 }} />
                   </div>
                   <div>
-                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>Urgency</label>
-                    <select
-                      value={urgency}
-                      onChange={e => setUrgency(e.target.value)}
-                      style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14, background: C.white }}
-                    >
-                      <option value="high">🔴 Urgent (Immediate Need)</option>
-                      <option value="medium">🟡 Needed (Lunch / Dinner)</option>
-                      <option value="low">🟢 Regular Request</option>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>Quantity Unit *</label>
+                    <select value={reqUnit} onChange={e => setReqUnit(e.target.value)} style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14, background: C.white }}>
+                      {["kg", "Packets", "Plates", "Boxes"].map(u => <option key={u} value={u}>{u}</option>)}
                     </select>
                   </div>
-                </div>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>People in Need *</label>
+                    <input type="number" min="1" value={reqPeople} onChange={e => setReqPeople(e.target.value)} required style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14 }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>Service Area *</label>
+                    <select value={reqCity} onChange={e => setReqCity(e.target.value)} style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14, background: C.white }}>
+                      <option value="Kanchipuram">Kanchipuram</option>
+                      <option value="Sriperumbudur">Sriperumbudur</option>
+                    </select>
+                  </div>
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>NGO Address *</label>
+                    <input value={reqAddress} onChange={e => setReqAddress(e.target.value)} required placeholder="Pickup address inside Sriperumbudur or Kanchipuram" style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14 }} />
+                  </div>
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>Additional Requirement Details</label>
+                    <textarea rows={3} value={reqDetails} onChange={e => setReqDetails(e.target.value)} placeholder="e.g. Need cooked meals twice daily, prefer vegetarian, deliver before 11 AM" style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14, resize: "vertical" }} />
+                  </div>
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <Btn type="submit" disabled={postingReq} style={{ background: gradAccent, color: C.white, padding: "13px 26px", borderRadius: 12, fontSize: 14 }}>
+                      {postingReq ? "Saving…" : "Save Requirement →"}
+                    </Btn>
+                  </div>
+                </form>
+              </div>
 
-                <div>
-                  <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, display: "block", marginBottom: 6 }}>Message for donors</label>
-                  <textarea
-                    rows={3}
-                    value={needMsg}
-                    onChange={e => setNeedMsg(e.target.value)}
-                    placeholder="e.g. Need vegetarian meals for 120 people today."
-                    style={{ width: "100%", padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}66`, fontSize: 14 }}
-                  />
-                </div>
-
-                <Btn
-                  type="submit"
-                  disabled={postingNeed}
-                  style={{ background: gradAccent, color: C.white, padding: "13px 26px", borderRadius: 12, fontSize: 14, alignSelf: "flex-start" }}
-                >
-                  {postingNeed ? "Publishing…" : "Post to Live Feed →"}
-                </Btn>
-              </form>
+              <div style={{ background: C.white, borderRadius: 22, padding: "24px 28px", boxShadow: "0 6px 24px rgba(0,0,0,0.03)" }}>
+                <h4 style={{ fontSize: 17, fontWeight: 700, color: C.dark, marginBottom: 12 }}>Saved Requirements ({requirements.length})</h4>
+                {requirements.length === 0 ? (
+                  <div style={{ fontSize: 13, color: C.muted }}>No food requirements submitted yet.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    {requirements.map(r => (
+                      <div key={r._id} style={{ background: C.offWhite, borderRadius: 12, padding: "12px 14px", fontSize: 13 }}>
+                        <strong>{r.foodName}</strong> · {r.requiredQuantity} {r.unit} · {r.peopleCount} people · {r.city}
+                        {r.details && <div style={{ color: C.mid, marginTop: 4 }}>{r.details}</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
