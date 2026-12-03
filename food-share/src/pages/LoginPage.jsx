@@ -10,6 +10,7 @@ export default function LoginPage({ navigate, setUser }) {
   const [phone, setPhone]       = useState("");
   const [city, setCity]         = useState("Kanchipuram");
   const [role, setRole]         = useState("donor");
+  const [orgName, setOrgName]   = useState("");
   const [error, setError]       = useState("");
   const [loading, setLoading]   = useState(false);
 
@@ -28,21 +29,40 @@ export default function LoginPage({ navigate, setUser }) {
         setError(passCheck.message);
         return;
       }
+      if (role === "ngo" && !orgName.trim()) {
+        setError("Organization name is required for NGO signup.");
+        return;
+      }
     }
 
-     if (!isLogin && role === "ngo") {
-       navigate("/ngo-register");
-       return;
-     }
-     setLoading(true);
-
+    setLoading(true);
 
     try {
       let res;
       if (isLogin) {
         res = await loginUser(email, password);
+        
+        // Check if admin login
+        if (res.success && res.user?.role === "admin") {
+          localStorage.setItem("token", res.token);
+          setUser(res.user);
+          navigate("/admin-dashboard");
+          return;
+        }
       } else {
-        res = await registerUser({ name, email, password, phone, city, role });
+        // For NGO signup, include orgName
+        const signupData = { 
+          name: role === "ngo" ? orgName : name, 
+          email, 
+          password, 
+          phone, 
+          city, 
+          role 
+        };
+        if (role === "ngo") {
+          signupData.orgName = orgName;
+        }
+        res = await registerUser(signupData);
       }
 
       if (res.token && res.user) {
@@ -144,10 +164,12 @@ export default function LoginPage({ navigate, setUser }) {
 
             {!isLogin && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <label style={{ fontSize: 13, fontWeight: 600, color: C.mid }}>Full Name</label>
+                <label style={{ fontSize: 13, fontWeight: 600, color: C.mid }}>
+                  {role === "ngo" ? "Organization Name" : "Full Name"}
+                </label>
                 <input
-                  type="text" required value={name} onChange={e => setName(e.target.value)}
-                  placeholder="e.g. Swathi Sangeetha"
+                  type="text" required value={role === "ngo" ? orgName : name} onChange={e => role === "ngo" ? setOrgName(e.target.value) : setName(e.target.value)}
+                  placeholder={role === "ngo" ? "e.g. Karunakarya Foundation" : "e.g. Swathi Sangeetha"}
                   style={{ padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}44`, outline: "none", fontSize: 15 }}
                 />
               </div>

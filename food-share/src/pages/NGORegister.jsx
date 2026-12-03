@@ -78,13 +78,18 @@ const empty = {
   selectedCertType: "12a",
   // Capacity
   peopleCount: "", foodQuantity: "", pickupAddress: "",
-  foodType: "veg", daysActive: "",
-  message: "", urgency: "medium", type: "ngo",
+  foodType: "veg", message: "", urgency: "medium", type: "ngo",
 };
 
 export default function NGORegister({ navigate, user, setUser, onLogout }) {
   const [step, setStep]           = useState(0);
-  const [form, setForm]           = useState(empty);
+  const [form, setForm]           = useState(() => ({
+    ...empty,
+    orgName: user?.orgName || user?.name || "",
+    email: user?.email || "",
+    phone: user?.phone || "",
+    city: user?.city || "Sriperumbudur",
+  }));
   const [submitted, setSubmitted] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState(null);
@@ -182,7 +187,6 @@ export default function NGORegister({ navigate, user, setUser, onLogout }) {
         foodQuantity: form.foodQuantity,
         foodType: form.foodType,
         urgency: form.urgency,
-        daysActive: form.daysActive,
         message: form.message,
         role: "ngo",
       });
@@ -590,13 +594,12 @@ export default function NGORegister({ navigate, user, setUser, onLogout }) {
                   </div>
                 </div>
 
-                <Input label="Days active per week" type="number" name="daysActive" value={form.daysActive} onChange={set} placeholder="e.g. 7" required hint="How many days/week do you serve food?" />
                 <Input label="Pickup / collection address" type="textarea" name="pickupAddress" value={form.pickupAddress} onChange={set} placeholder="Full address where donor delivers food" required />
                 <Input label="Message for donors (shown on homepage)" type="textarea" name="message" value={form.message} onChange={set} placeholder="e.g. We need food for 150 people today — lunch and dinner." hint="This appears on the homepage live feed so donors can see your need" />
 
                 <div style={{ display: "flex", gap: 12 }}>
                   <Btn onClick={() => setStep(1)} style={{ flex: 1, background: C.purplePale, color: C.purple, padding: "14px", borderRadius: 12 }}>← Back</Btn>
-                  <Btn onClick={() => setStep(3)} disabled={!form.peopleCount || !form.foodQuantity || !form.pickupAddress || !form.daysActive}
+                  <Btn onClick={() => setStep(3)} disabled={!form.peopleCount || !form.foodQuantity || !form.pickupAddress}
                     style={{ flex: 2, background: gradAccent, color: C.white, padding: "14px", borderRadius: 12 }}>Continue →</Btn>
                 </div>
               </div>
@@ -620,11 +623,10 @@ export default function NGORegister({ navigate, user, setUser, onLogout }) {
                     ["Organisation", form.orgName], ["Email", form.email],
                     ["Phone", form.phone], ["City", form.city],
                     ["Certificates uploaded", Object.keys(form.uploadedCerts).map(id => CERT_TYPES.find(c => c.id === id)?.label).join(", ") || "—"],
-                    ["Gemini AI Audit", hasVerifiedCert ? "✅ Analyzed & Verified" : "⏳ Pending Admin Inspection"],
+                    ["ML verification", hasVerifiedCert ? "✅ Analyzed & Verified" : "⏳ Manual review"],
                     ["People served daily", form.peopleCount], ["Food needed (kg)", form.foodQuantity],
                     ["Food type", form.foodType === "veg" ? "Veg only" : "Veg & Non-veg"],
-                    ["Urgency", form.urgency], ["Days active", `${form.daysActive} days/week`],
-                    ["Pickup address", form.pickupAddress],
+                    ["Urgency", form.urgency], ["Pickup address", form.pickupAddress],
                   ].map(([k, v]) => (
                     <div key={k} style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderBottom: `1px solid ${C.purpleLight}44`, fontSize: 14 }}>
                       <span style={{ color: C.muted, fontWeight: 500 }}>{k}</span>

@@ -29,6 +29,8 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
 
   const [verifiedNgos, setVerifiedNgos] = useState([]);
   const [externalOrgs, setExternalOrgs] = useState([]);
+  const [temples, setTemples] = useState([]);
+  const [hospitals, setHospitals] = useState([]);
   const [placesNotice, setPlacesNotice] = useState("");
   const [loadingOrgs, setLoadingOrgs]   = useState(true);
   const [areaError, setAreaError]       = useState("");
@@ -70,6 +72,9 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
 
     const placesRes = await discoverExternalPlaces({ lat: refLat, lng: refLng, radiusMeters: 15000 });
     setExternalOrgs(placesRes.all || []);
+    // Separate temples and hospitals
+    setTemples((placesRes.all || []).filter(p => p.type === "temple"));
+    setHospitals((placesRes.all || []).filter(p => p.type === "hospital"));
     if (placesRes.error) {
       setPlacesNotice(placesRes.error);
     }
@@ -388,27 +393,43 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
                     </div>
                   )}
 
-                  {/* Section 2: Externally Discovered Temples & Hospitals */}
-                  {(typeFilter === "all" || typeFilter === "temple" || typeFilter === "hospital") && (
+                  {/* Section 2: Temples */}
+                  {(typeFilter === "all" || typeFilter === "temple") && (
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
                         <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark }}>
-                          📍 Nearby Temples & Hospitals ({filteredExternal.length})
+                          🛕 Temples ({temples.length})
                         </h2>
                         <span style={{ fontSize: 12, color: "#1565C0", fontWeight: 600 }}>Discovered via Google Maps Places API</span>
                       </div>
-                      {placesNotice && (
-                        <div style={{ background: "#FFF8E1", border: "1px solid #FFE082", borderRadius: 12, padding: "12px 16px", fontSize: 13, color: "#E65100", marginBottom: 12 }}>
-                          ℹ️ {placesNotice}
-                        </div>
-                      )}
-                      {filteredExternal.length === 0 ? (
+                      {temples.length === 0 ? (
                         <div style={{ background: C.white, borderRadius: 16, padding: "24px", color: C.muted, fontSize: 14 }}>
-                          No external temples or hospitals discovered in {selectedCity}.
+                          No temples discovered in {selectedCity}.
                         </div>
                       ) : (
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
-                          {filteredExternal.map(renderOrgCard)}
+                          {temples.map(renderOrgCard)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Section 3: Hospitals */}
+                  {(typeFilter === "all" || typeFilter === "hospital") && (
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                        <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark }}>
+                          🏥 Hospitals ({hospitals.length})
+                        </h2>
+                        <span style={{ fontSize: 12, color: "#1565C0", fontWeight: 600 }}>Discovered via Google Maps Places API</span>
+                      </div>
+                      {hospitals.length === 0 ? (
+                        <div style={{ background: C.white, borderRadius: 16, padding: "24px", color: C.muted, fontSize: 14 }}>
+                          No hospitals discovered in {selectedCity}.
+                        </div>
+                      ) : (
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
+                          {hospitals.map(renderOrgCard)}
                         </div>
                       )}
                     </div>

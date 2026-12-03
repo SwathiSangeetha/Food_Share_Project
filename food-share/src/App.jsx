@@ -3,12 +3,12 @@ import React, { useState, useEffect, useCallback } from "react";
 import LandingPage       from "./pages/LandingPage";
 import NGORegister       from "./pages/NGORegister";
 import DonorRegister     from "./pages/DonorRegister";
+import DonorFlow         from "./pages/DonorFlow";
 import MatchResult       from "./pages/MatchResult";
 import LoginPage         from "./pages/LoginPage";
 import AdminCertificates from "./pages/AdminCertificates";
 import AdminDashboard   from "./pages/AdminDashboard";
 import DonorViewNGO      from "./pages/DonorViewNGO";
-import NGOViewDonations  from "./pages/NGOViewDonations";
 
 // ---------------- SAFE STORAGE ----------------
 
@@ -38,9 +38,6 @@ function normalizePath(path) {
     "/admin-certs": "/admin-certs",
     "/ngo": "/ngo-register",
     "/ngo-register": "/ngo-register",
-    "/view-donations": "/view-donations",
-    "/ngo-donations": "/view-donations",
-    "/ngo-dashboard": "/view-donations",
     "/view-ngo": "/view-ngo",
     "/donor-dashboard": "/view-ngo",
     "/match": "/match",
@@ -49,6 +46,8 @@ function normalizePath(path) {
     "/donor-register": "/donor-register",
     "/donate": "/donor-register",
     "/donate-food": "/donor-register",
+    "/donor-flow": "/donor-flow",
+    "/how-it-works": "/donor-flow",
   };
 
   return aliases[p] || "/home";
@@ -199,9 +198,9 @@ function AppContent() {
       return;
     }
 
-    if (currentPath === "/view-donations" && !["ngo", "admin"].includes(role)) {
-      navigate("/home", null, true);
-    }
+    // ---------------- NGO: REDIRECT TO REGISTER ----------------
+    // Removed view-donations page as it became clumsy
+    // NGOs should use the ngo-register flow instead
   }, [user, currentPath, navigate]);
 
   const handleLogout = () => {
@@ -261,10 +260,14 @@ function AppContent() {
     );
   }
 
-  // ---------------- NGO: VIEW DONATIONS ----------------
-  if (currentPath === "/view-donations" && ["ngo", "admin"].includes(role)) {
+  // ---------------- NGO: REDIRECT TO REGISTER ----------------
+  // Removed view-donations page as it became clumsy
+  // NGOs should use the ngo-register flow instead
+
+  // ---------------- DONOR REGISTRATION / ADD DONATION ----------------
+  if (currentPath === "/donor-register" && ["donor", "admin"].includes(role)) {
     return (
-      <NGOViewDonations
+      <DonorRegister
         navigate={navigate}
         user={user}
         onLogout={handleLogout}
@@ -272,10 +275,10 @@ function AppContent() {
     );
   }
 
-  // ---------------- DONOR REGISTRATION / ADD DONATION ----------------
-  if (currentPath === "/donor-register" && ["donor", "admin"].includes(role)) {
+  // ---------------- DONOR FLOW OVERVIEW ----------------
+  if (currentPath === "/donor-flow") {
     return (
-      <DonorRegister
+      <DonorFlow
         navigate={navigate}
         user={user}
         onLogout={handleLogout}

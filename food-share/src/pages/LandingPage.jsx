@@ -106,20 +106,12 @@ export default function LandingPage({ navigate, user, onLogout }) {
 
     if (role === "ngo") {
       return (
-        <>
-          <Btn
-            onClick={() => navigate("/ngo-register")}
-            style={{ background: C.white, color: C.purple, padding: "14px 32px", borderRadius: 50, fontSize: 16, boxShadow: "0 8px 28px rgba(0,0,0,0.18)", animation: "pulse 2.2s infinite" }}
-          >
-            🏛️ I am NGO
-          </Btn>
-          <Btn
-            onClick={() => navigate("/view-donations")}
-            style={{ background: "rgba(255,255,255,0.15)", color: C.white, padding: "14px 32px", borderRadius: 50, fontSize: 16, border: "2px solid rgba(255,255,255,0.45)" }}
-          >
-            📦 View Donations
-          </Btn>
-        </>
+        <Btn
+          onClick={() => navigate("/ngo-register")}
+          style={{ background: C.white, color: C.purple, padding: "14px 32px", borderRadius: 50, fontSize: 16, boxShadow: "0 8px 28px rgba(0,0,0,0.18)", animation: "pulse 2.2s infinite" }}
+        >
+          🏛️ I am NGO
+        </Btn>
       );
     }
 
@@ -137,6 +129,12 @@ export default function LandingPage({ navigate, user, onLogout }) {
           style={{ background: "rgba(255,255,255,0.15)", color: C.white, padding: "14px 32px", borderRadius: 50, fontSize: 16, border: "2px solid rgba(255,255,255,0.45)" }}
         >
           🏛️ View NGO
+        </Btn>
+        <Btn
+          onClick={() => navigate("/donor-flow")}
+          style={{ background: "rgba(255,255,255,0.1)", color: C.white, padding: "14px 32px", borderRadius: 50, fontSize: 16, border: "2px solid rgba(255,255,255,0.35)" }}
+        >
+          📋 How It Works
         </Btn>
       </>
     );
