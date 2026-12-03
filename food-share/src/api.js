@@ -1,10 +1,18 @@
-
 // ── Backend URL ───────────────────────────────────────────────
 const BACKEND_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:5000"
 ).replace(/\/+$/, "");
 
 export const API_BASE = `${BACKEND_URL}/api`;
+
+function getAuthHeaders(extra = {}) {
+  const headers = { ...extra };
+  try {
+    const token = localStorage.getItem("token");
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch (_) {}
+  return headers;
+}
 
 // ── Auth ──────────────────────────────────────────────────────
 export async function registerUser(data) {
@@ -25,45 +33,153 @@ export async function loginUser(email, password) {
   return res.json();
 }
 
-// ── ML: Fetch nearby receivers from MongoDB ───────────────────
-export async function fetchNearbyReceivers({
-  lat, lng, qty, foodType, city
-}) {
-  const params = new URLSearchParams({
-    lat, lng, qty, foodType
-  });
-
+// ── Receivers & Verified NGOs (Sriperumbudur & Kanchipuram) ───
+export async function fetchVerifiedNgos({ lat, lng, qty, foodType, city } = {}) {
+  const params = new URLSearchParams();
+  if (lat !== undefined) params.append("lat", lat);
+  if (lng !== undefined) params.append("lng", lng);
+  if (qty !== undefined) params.append("qty", qty);
+  if (foodType) params.append("foodType", foodType);
   if (city) params.append("city", city);
 
-  const res = await fetch(
-    `${API_BASE}/receivers/nearby?${params}`
-  );
+  const res = await fetch(`${API_BASE}/receivers/verified-ngos?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
 
+export async function fetchNearbyReceivers({ lat, lng, qty, foodType, city }) {
+  const params = new URLSearchParams({ lat, lng, qty, foodType });
+  if (city) params.append("city", city);
+
+  const res = await fetch(`${API_BASE}/receivers/nearby?${params}`, {
+    headers: getAuthHeaders(),
+  });
   const data = await res.json();
   return data.receivers || [];
 }
 
-// ── Submit donation to DB ─────────────────────────────────────
+// ── Donations ─────────────────────────────────────────────────
 export async function submitDonation(data) {
   const res = await fetch(`${API_BASE}/donations`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(data),
   });
   return res.json();
 }
 
-// ── Get active need posts for homepage ────────────────────────
+export async function fetchMyDonations(email) {
+  const params = new URLSearchParams();
+  if (email) params.append("email", email);
+  const res = await fetch(`${API_BASE}/donations/my?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
+export async function updateDonationStatus(id, status) {
+  const res = await fetch(`${API_BASE}/donations/${id}/status`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ status }),
+  });
+  return res.json();
+}
+
+// ── Two-Way Donation Requests & Acceptance Workflow ───────────
+export async function sendDonationRequest({ donationId, targetOrg }) {
+  const res = await fetch(`${API_BASE}/donation-requests`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ donationId, targetOrg }),
+  });
+  return res.json();
+}
+
+export async function fetchDonorRequests(email) {
+  const params = new URLSearchParams();
+  if (email) params.append("email", email);
+  const res = await fetch(`${API_BASE}/donation-requests/donor?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
+export async function fetchNgoDonationsAndRequests({ email, orgName, role } = {}) {
+  const params = new URLSearchParams();
+  if (email) params.append("email", email);
+  if (orgName) params.append("orgName", orgName);
+  if (role) params.append("role", role);
+  const res = await fetch(`${API_BASE}/donation-requests/ngo?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
+export async function respondToDonationRequest(requestId, { action, responseNote = "" }) {
+  const res = await fetch(`${API_BASE}/donation-requests/${requestId}/respond`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ action, responseNote }),
+  });
+  return res.json();
+}
+
+export async function acceptAvailableDonation(donationId, { ngoEmail, orgName } = {}) {
+  const res = await fetch(`${API_BASE}/donation-requests/accept-available/${donationId}`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ ngoEmail, orgName }),
+  });
+  return res.json();
+}
+
+export async function completeDonationRequest(requestId) {
+  const res = await fetch(`${API_BASE}/donation-requests/${requestId}/complete`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+  });
+  return res.json();
+}
+
+// ── Notifications ─────────────────────────────────────────────
+export async function fetchNotifications(email) {
+  const params = new URLSearchParams();
+  if (email) params.append("email", email);
+  const res = await fetch(`${API_BASE}/notifications?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
+export async function markNotificationRead(id) {
+  const res = await fetch(`${API_BASE}/notifications/${id}/read`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
+export async function markAllNotificationsRead(email) {
+  const res = await fetch(`${API_BASE}/notifications/mark-all-read`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ email }),
+  });
+  return res.json();
+}
+
+// ── Need Posts ────────────────────────────────────────────────
 export async function fetchNeedPosts() {
   const res = await fetch(`${API_BASE}/needposts`);
   return res.json();
 }
 
-// ── Post a need (NGO form submission) ─────────────────────────
 export async function postNeed(data) {
   const res = await fetch(`${API_BASE}/needposts`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(data),
   });
   return res.json();
@@ -71,72 +187,49 @@ export async function postNeed(data) {
 
 // ── NGO Certificate AI Analysis & Admin Review ────────────────
 export async function uploadAndAnalyzeCertificate(formData) {
-  const res = await fetch(
-    `${API_BASE}/certificates/upload-and-analyze`,
-    {
-      method: "POST",
-      body: formData,
-    }
-  );
+  const res = await fetch(`${API_BASE}/certificates/upload-and-analyze`, {
+    method: "POST",
+    body: formData,
+  });
   return res.json();
 }
 
 export async function fetchCertificates({
   status = "all",
   search = "",
-  certType = "all"
+  certType = "all",
 } = {}) {
   const params = new URLSearchParams();
-
-  if (status && status !== "all") {
-    params.append("status", status);
-  }
-
+  if (status && status !== "all") params.append("status", status);
   if (search) params.append("search", search);
+  if (certType && certType !== "all") params.append("certType", certType);
 
-  if (certType && certType !== "all") {
-    params.append("certType", certType);
-  }
-
-  const res = await fetch(
-    `${API_BASE}/certificates?${params}`
-  );
-
+  const res = await fetch(`${API_BASE}/certificates?${params}`, {
+    headers: getAuthHeaders(),
+  });
   return res.json();
 }
 
 export async function fetchCertificateById(id) {
-  const res = await fetch(`${API_BASE}/certificates/${id}`);
+  const res = await fetch(`${API_BASE}/certificates/${id}`, {
+    headers: getAuthHeaders(),
+  });
   return res.json();
 }
 
-export async function updateCertificateStatus(
-  id,
-  { status, adminNotes, reviewedBy }
-) {
-  const res = await fetch(
-    `${API_BASE}/certificates/${id}/status`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status,
-        adminNotes,
-        reviewedBy
-      }),
-    }
-  );
-
+export async function updateCertificateStatus(id, { status, adminNotes, reviewedBy }) {
+  const res = await fetch(`${API_BASE}/certificates/${id}/status`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ status, adminNotes, reviewedBy }),
+  });
   return res.json();
 }
 
 export async function deleteCertificate(id) {
-  const res = await fetch(
-    `${API_BASE}/certificates/${id}`,
-    {
-      method: "DELETE",
-    }
-  );
-
+  const res = await fetch(`${API_BASE}/certificates/${id}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
   return res.json();
 }

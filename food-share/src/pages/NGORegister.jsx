@@ -72,7 +72,7 @@ async function analyzeCertificateViaBackend(file, certType, orgName, email, phon
 
 const empty = {
   orgName: "", email: "", password: "", phone: "",
-  city: "Sriperumbadur",
+  city: "Sriperumbudur",
   // Certificate uploads
   uploadedCerts: {},    // { certId: { file, fileName, result } }
   selectedCertType: "12a",
@@ -194,12 +194,18 @@ export default function NGORegister({ navigate, user, setUser, onLogout }) {
       console.warn("Could not register NGO account in database:", err.message);
     }
 
+    const coords = (form.city === "Kanchipuram")
+      ? { lat: 12.8342, lng: 79.7036 }
+      : { lat: 12.9740, lng: 79.9460 };
+
     store.addNeedPost({
       ngoName:     form.orgName,
       type,
       message:     form.message || `${form.orgName} is registered and looking for food donations. We serve ${form.peopleCount || "?"} people daily.`,
-      location:    form.city || "Sriperumbadur",
-      lat:         12.9740, lng: 79.9460,
+      location:    form.city || "Sriperumbudur",
+      city:        form.city || "Sriperumbudur",
+      lat:         coords.lat,
+      lng:         coords.lng,
       urgency:     form.urgency || "medium",
       peopleCount: parseInt(form.peopleCount) || 0,
       contact:     form.phone,
@@ -284,7 +290,34 @@ export default function NGORegister({ navigate, user, setUser, onLogout }) {
                     📱 Enter valid 10-digit mobile number.
                   </span>
                 </div>
-                <Input label="City / Area" name="city" value={form.city} onChange={set} placeholder="Kanchipuram or Sriperumbadur" required />
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: C.mid, letterSpacing: 0.3 }}>
+                    Service Area <span style={{ color: C.pink }}>*</span>
+                  </label>
+                  <select
+                    name="city"
+                    value={form.city}
+                    onChange={set}
+                    required
+                    style={{
+                      padding: "12px 16px",
+                      borderRadius: 12,
+                      border: `1.5px solid ${C.purpleLight}88`,
+                      fontSize: 15,
+                      fontFamily: "'DM Sans', sans-serif",
+                      color: C.dark,
+                      background: C.white,
+                      outline: "none",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <option value="Kanchipuram">Kanchipuram</option>
+                    <option value="Sriperumbudur">Sriperumbudur</option>
+                  </select>
+                  <span style={{ fontSize: 12, color: C.muted }}>
+                    📍 FoodShare serves Sriperumbudur and Kanchipuram only
+                  </span>
+                </div>
 
                 {step0Error && (
                   <div style={{ color: "#C62828", background: "#FFEBEE", border: "1px solid #EF9A9A", padding: "10px 14px", borderRadius: 10, fontSize: 13, fontWeight: 600 }}>

@@ -100,11 +100,13 @@ app.use(async (req, res, next) => {
 
 // ---------------- ROUTES ----------------
 
-app.use("/api/auth", require("./routes/auth"));
-app.use("/api/receivers", require("./routes/receivers"));
-app.use("/api/donations", require("./routes/donations"));
-app.use("/api/needposts", require("./routes/needPosts"));
-app.use("/api/certificates", require("./routes/certificates"));
+app.use("/api/auth",              require("./routes/auth"));
+app.use("/api/receivers",         require("./routes/receivers"));
+app.use("/api/donations",         require("./routes/donations"));
+app.use("/api/donation-requests", require("./routes/donationRequests"));
+app.use("/api/notifications",     require("./routes/notifications"));
+app.use("/api/needposts",         require("./routes/needPosts"));
+app.use("/api/certificates",      require("./routes/certificates"));
 
 // ---------------- ERROR HANDLER ----------------
 

@@ -1,69 +1,174 @@
 const express  = require("express");
 const Receiver = require("../models/Receiver");
-const router   = express.Router();
+const NGO      = require("../models/NGO");
+const {
+  haversineKm,
+  validateServiceArea,
+  buildCityRegex,
+  SERVICE_CENTERS,
+} = require("../utils/locationGuard");
 
-// ── Haversine distance (km) ───────────────────────────────────
-function haversine(lat1, lng1, lat2, lng2) {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLng = (lng2 - lng1) * Math.PI / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * Math.PI / 180) *
-    Math.cos(lat2 * Math.PI / 180) *
-    Math.sin(dLng / 2) ** 2;
-  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
-}
+const router = express.Router();
 
 // ── ML Scoring ────────────────────────────────────────────────
-// Scores each receiver based on EXACT distance from donor's geocoded lat/lng
-// This is the core ML function — location-based, not city-based
 function mlScore(receiver, donorLat, donorLng, qty, foodType) {
   let score = 100;
 
-  // Reset servedToday if it's a new day
   const today = new Date().toISOString().split("T")[0];
   if (receiver.lastServedDate !== today) {
     receiver.servedToday = false;
   }
 
-  // ── Serving history ───────────────────────────────────────
-  if (receiver.servedToday) score -= 80;          // already served → deprioritise
+  if (receiver.servedToday) score -= 80;
 
-  // ── Need signals ──────────────────────────────────────────
-  if (receiver.inNeed) score += 35;               // NGO posted need on homepage
+  if (receiver.inNeed) score += 35;
   if (receiver.inNeed && receiver.needUrgency === "high")   score += 20;
   if (receiver.inNeed && receiver.needUrgency === "medium") score += 10;
 
-  // ── Food type compatibility ───────────────────────────────
+  const accepts = Array.isArray(receiver.accepts) ? receiver.accepts : ["veg"];
   if (foodType === "nonveg" && receiver.type === "temple")   score -= 100;
   if (foodType === "nonveg" && receiver.type === "hospital") score -= 80;
-  if (!receiver.accepts.includes(foodType) &&
-      !receiver.accepts.includes("nonveg"))                  score -= 60;
+  if (!accepts.includes(foodType) && !accepts.includes("nonveg")) score -= 60;
 
-  // ── Quantity matching ─────────────────────────────────────
-  if (qty >= 50 && receiver.type !== "ngo")    score -= 25;  // large qty → NGO preferred
-  if (qty < 20  && receiver.type === "hospital") score += 10; // small qty → hospital good
+  if (qty >= 50 && receiver.type !== "ngo")      score -= 25;
+  if (qty < 20  && receiver.type === "hospital") score += 10;
 
-  // ── Distance penalty (KEY: based on EXACT lat/lng) ────────
-  // Closer receivers get higher scores — this is what makes ML location-aware
-  const distKm = haversine(donorLat, donorLng, receiver.lat, receiver.lng);
-  const distPenalty = Math.min(distKm * 8, 90);  // -8 per km, max -90
+  const distKm = haversineKm(donorLat, donorLng, receiver.lat, receiver.lng);
+  const distPenalty = Math.min(distKm * 8, 90);
   score -= distPenalty;
 
   return {
-    score:       Math.max(0, Math.round(score)),
-    distanceKm:  distKm,
+    score: Math.max(0, Math.round(score)),
+    distanceKm: distKm,
   };
 }
 
+// ── GET /api/receivers/verified-ngos ──────────────────────────
+// Returns ONLY registered and verified NGOs in Sriperumbudur & Kanchipuram
+// Kept cleanly separate from externally discovered Google Places temples & hospitals.
+router.get("/verified-ngos", async (req, res) => {
+  try {
+    const { lat, lng, qty, foodType, city } = req.query;
+
+    const areaCheck = validateServiceArea({
+      city: city || undefined,
+      lat: lat ? Number(lat) : undefined,
+      lng: lng ? Number(lng) : undefined,
+    });
+
+    const refCity = areaCheck.valid ? areaCheck.city : "Kanchipuram";
+    const refLat = lat ? Number(lat) : SERVICE_CENTERS[refCity].lat;
+    const refLng = lng ? Number(lng) : SERVICE_CENTERS[refCity].lng;
+    const quantity = parseInt(qty) || 10;
+    const fType = foodType || "veg";
+
+    const cityRegex = city ? buildCityRegex(city) : buildCityRegex();
+
+    // Fetch verified NGOs from both NGO collection (admin-approved) and verified NGO Receivers
+    const [registeredNgos, receiverNgos] = await Promise.all([
+      NGO.find({ verified: true, city: cityRegex }).lean(),
+      Receiver.find({ type: "ngo", verified: true, active: { $ne: false }, city: cityRegex }).lean(),
+    ]);
+
+    const mergedMap = new Map();
+
+    for (const n of registeredNgos) {
+      const nLat = n.lat || SERVICE_CENTERS[n.city]?.lat || 12.8342;
+      const nLng = n.lng || SERVICE_CENTERS[n.city]?.lng || 79.7036;
+      const pseudoReceiver = {
+        lat: nLat,
+        lng: nLng,
+        type: "ngo",
+        accepts: n.foodType === "both" ? ["veg", "nonveg"] : ["veg"],
+        servedToday: false,
+        inNeed: Boolean(n.message),
+        needUrgency: n.urgency || "medium",
+      };
+      const { score, distanceKm } = mlScore(pseudoReceiver, refLat, refLng, quantity, fType);
+      const key = `${(n.orgName || "").toLowerCase().trim()}_${(n.city || "").toLowerCase().trim()}`;
+      mergedMap.set(key, {
+        _id: n._id,
+        id: String(n._id),
+        ngoId: String(n._id),
+        source: "ngo",
+        isExternal: false,
+        verified: true,
+        name: n.orgName,
+        type: "ngo",
+        city: n.city || refCity,
+        address: n.pickupAddress || `${n.city || refCity}, Tamil Nadu`,
+        lat: nLat,
+        lng: nLng,
+        phone: n.phone || "",
+        contact: n.name || n.orgName,
+        orgEmail: n.email,
+        capacity: n.peopleCount || 100,
+        accepts: pseudoReceiver.accepts,
+        description: n.message || "Verified 12A registered NGO on FoodShare.",
+        distanceKm,
+        dist: distanceKm,
+        score,
+        servedToday: false,
+        inNeed: Boolean(n.message),
+        need: Boolean(n.message),
+      });
+    }
+
+    for (const r of receiverNgos) {
+      const key = `${(r.name || "").toLowerCase().trim()}_${(r.city || "").toLowerCase().trim()}`;
+      if (mergedMap.has(key)) {
+        const existing = mergedMap.get(key);
+        existing.receiverId = String(r._id);
+        continue;
+      }
+      const { score, distanceKm } = mlScore(r, refLat, refLng, quantity, fType);
+      mergedMap.set(key, {
+        _id: r._id,
+        id: String(r._id),
+        receiverId: String(r._id),
+        source: "receiver",
+        isExternal: false,
+        verified: true,
+        name: r.name,
+        type: "ngo",
+        city: r.city,
+        address: r.address,
+        lat: r.lat,
+        lng: r.lng,
+        phone: r.phone || "",
+        contact: r.contact || "",
+        capacity: r.capacity || 100,
+        accepts: r.accepts || ["veg"],
+        description: r.description || "",
+        servedToday: Boolean(r.servedToday),
+        inNeed: Boolean(r.inNeed),
+        need: Boolean(r.inNeed),
+        needMessage: r.needMessage || "",
+        needUrgency: r.needUrgency || "medium",
+        distanceKm,
+        dist: distanceKm,
+        score,
+      });
+    }
+
+    const ngos = Array.from(mergedMap.values())
+      .filter(n => n.distanceKm <= 40)
+      .sort((a, b) => a.distanceKm - b.distanceKm || b.score - a.score);
+
+    res.json({
+      success: true,
+      count: ngos.length,
+      serviceArea: ["Sriperumbudur", "Kanchipuram"],
+      ngos,
+    });
+  } catch (err) {
+    console.error("Verified NGOs fetch error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // ── GET /api/receivers/nearby ─────────────────────────────────
-// IMPORTANT: This searches ALL receivers in DB by proximity to
-// the donor's EXACT geocoded lat/lng — NOT filtered by city name.
-// The city param is used as a HINT to narrow results when needed,
-// but the primary ranking is always by physical distance.
-//
-// Query params: lat, lng, qty, foodType, city (optional hint)
+// Restricted strictly to Sriperumbudur & Kanchipuram
 router.get("/nearby", async (req, res) => {
   try {
     const { lat, lng, qty, foodType, city } = req.query;
@@ -72,72 +177,123 @@ router.get("/nearby", async (req, res) => {
       return res.status(400).json({ message: "lat and lng are required" });
     }
 
+    const areaCheck = validateServiceArea({
+      city,
+      lat: Number(lat),
+      lng: Number(lng),
+    });
+
+    if (!areaCheck.valid) {
+      return res.status(400).json({ message: areaCheck.message, receivers: [] });
+    }
+
     const donorLat = parseFloat(lat);
     const donorLng = parseFloat(lng);
-    const quantity  = parseInt(qty) || 10;
-    const fType     = foodType || "veg";
+    const quantity = parseInt(qty) || 10;
+    const fType = foodType || "veg";
 
-    // ── Strategy: Fetch ALL active receivers from DB ──────
-    // We fetch everything and rank by distance — this way if the
-    // user is at Rajalakshmi College (which is between both cities),
-    // they get results from BOTH cities ranked by actual distance
-    const allReceivers = await Receiver.find({ active: { $ne: false } });
+    const [allReceivers, verifiedNgos] = await Promise.all([
+      Receiver.find({ active: { $ne: false }, city: buildCityRegex() }),
+      NGO.find({ verified: true, city: buildCityRegex() }).lean(),
+    ]);
 
-    // ── ML score every receiver against donor's exact position ──
-    const scored = allReceivers
-      .map(r => {
-        const { score, distanceKm } = mlScore(r, donorLat, donorLng, quantity, fType);
-        return {
-          _id:          r._id,
-          id:           r._id,
-          name:         r.name,
-          type:         r.type,
-          city:         r.city,
-          address:      r.address,
-          lat:          r.lat,
-          lng:          r.lng,
-          phone:        r.phone,
-          contact:      r.contact,
-          capacity:     r.capacity,
-          accepts:      r.accepts,
-          description:  r.description,
-          servedToday:  r.servedToday,
-          inNeed:       r.inNeed,
-          needMessage:  r.needMessage,
-          needUrgency:  r.needUrgency,
-          distanceKm,
-          dist:         distanceKm,
-          score,
-          need:         r.inNeed,   // alias for frontend compatibility
-          fromDB:       true,
-        };
-      })
-      // Sort by ML score (highest first)
-      .sort((a, b) => b.score - a.score);
+    const scored = allReceivers.map(r => {
+      const { score, distanceKm } = mlScore(r, donorLat, donorLng, quantity, fType);
+      return {
+        _id:          r._id,
+        id:           r._id,
+        receiverId:   r._id,
+        source:       "receiver",
+        isExternal:   false,
+        name:         r.name,
+        type:         r.type,
+        city:         r.city,
+        address:      r.address,
+        lat:          r.lat,
+        lng:          r.lng,
+        phone:        r.phone,
+        contact:      r.contact,
+        capacity:     r.capacity,
+        accepts:      r.accepts,
+        description:  r.description,
+        verified:     Boolean(r.verified),
+        servedToday:  r.servedToday,
+        inNeed:       r.inNeed,
+        needMessage:  r.needMessage,
+        needUrgency:  r.needUrgency,
+        distanceKm,
+        dist:         distanceKm,
+        score,
+        need:         r.inNeed,
+        fromDB:       true,
+      };
+    });
 
-    // ── Return top 20 receivers (all within relevant range) ──
-    // Filter to receivers within 40km of donor — covers the full Kanchipuram district
+    // Also merge verified registered NGOs from NGO collection if not already in Receiver
+    const existingNames = new Set(scored.map(s => s.name.toLowerCase().trim()));
+    for (const n of verifiedNgos) {
+      if (existingNames.has((n.orgName || "").toLowerCase().trim())) continue;
+      const nLat = n.lat || SERVICE_CENTERS[n.city]?.lat || 12.8342;
+      const nLng = n.lng || SERVICE_CENTERS[n.city]?.lng || 79.7036;
+      const pseudo = {
+        lat: nLat,
+        lng: nLng,
+        type: "ngo",
+        accepts: n.foodType === "both" ? ["veg", "nonveg"] : ["veg"],
+        servedToday: false,
+        inNeed: Boolean(n.message),
+        needUrgency: n.urgency || "medium",
+      };
+      const { score, distanceKm } = mlScore(pseudo, donorLat, donorLng, quantity, fType);
+      scored.push({
+        _id: n._id,
+        id: n._id,
+        ngoId: n._id,
+        source: "ngo",
+        isExternal: false,
+        name: n.orgName,
+        type: "ngo",
+        city: n.city,
+        address: n.pickupAddress || `${n.city}, Tamil Nadu`,
+        lat: nLat,
+        lng: nLng,
+        phone: n.phone,
+        contact: n.name || n.orgName,
+        orgEmail: n.email,
+        capacity: n.peopleCount || 100,
+        accepts: pseudo.accepts,
+        description: n.message || "",
+        verified: true,
+        servedToday: false,
+        inNeed: Boolean(n.message),
+        need: Boolean(n.message),
+        distanceKm,
+        dist: distanceKm,
+        score,
+        fromDB: true,
+      });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
     const nearby = scored.filter(r => r.distanceKm <= 40);
 
     res.json({
-      count:        nearby.length,
+      count:     nearby.length,
       donorLat,
       donorLng,
-      receivers:    nearby,
+      receivers: nearby,
     });
-
   } catch (err) {
     console.error("ML nearby error:", err);
     res.status(500).json({ message: err.message });
   }
 });
 
-// ── GET /api/receivers — all (admin/debug) ────────────────────
+// ── GET /api/receivers — all (restricted to Sriperumbudur & Kanchipuram) ──
 router.get("/", async (req, res) => {
   try {
     const { city } = req.query;
-    const query = {};
-    if (city) query.city = { $regex: new RegExp(city, "i") };
+    const query = { city: buildCityRegex(city) };
     const receivers = await Receiver.find(query).sort({ city: 1, type: 1, name: 1 });
     res.json(receivers);
   } catch (err) {

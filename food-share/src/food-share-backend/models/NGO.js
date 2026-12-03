@@ -10,6 +10,8 @@ const ngoSchema = new mongoose.Schema({
   role:          { type: String, default: "ngo" },
   city:          { type: String, default: "Kanchipuram" },
   pickupAddress: { type: String, default: "" },
+  lat:           { type: Number, default: 12.8342 },
+  lng:           { type: Number, default: 79.7036 },
   peopleCount:   { type: Number, default: 0 },
   foodQuantity:  { type: Number, default: 0 },
   foodType:      { type: String, default: "veg" },

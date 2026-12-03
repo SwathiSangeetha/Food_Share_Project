@@ -4,6 +4,8 @@ const path = require("path");
 const fs = require("fs");
 const Certificate = require("../models/Certificate");
 const User = require("../models/User");
+const NGO = require("../models/NGO");
+const { validateServiceArea } = require("../utils/locationGuard");
 
 const router = express.Router();
 
@@ -206,6 +208,11 @@ router.post("/upload-and-analyze", upload.single("file"), async (req, res) => {
       return res.status(400).json({ success: false, message: "Organisation name is required." });
     }
 
+    const areaCheck = validateServiceArea({ city: city || "Kanchipuram" });
+    if (!areaCheck.valid) {
+      return res.status(400).json({ success: false, message: areaCheck.message });
+    }
+
     const relativeUrl = `/uploads/certificates/${req.file.filename}`;
 
     // Run Gemini AI Analysis
@@ -222,7 +229,7 @@ router.post("/upload-and-analyze", upload.single("file"), async (req, res) => {
       orgName,
       email: email || "",
       phone: phone || "",
-      city: city || "Kanchipuram",
+      city: areaCheck.city,
       certType: certType || "12a",
       fileName: req.file.originalname,
       filePath: req.file.path,
@@ -316,9 +323,22 @@ router.patch("/:id/status", async (req, res) => {
 
     await cert.save();
 
-    // If certificate is approved and has an associated user, mark user as verified
-    if (status === "approved" && cert.userId) {
-      await User.findByIdAndUpdate(cert.userId, { verified: true });
+    // If certificate is approved, mark User and NGO record as verified
+    if (status === "approved") {
+      if (cert.userId) {
+        await User.findByIdAndUpdate(cert.userId, { verified: true }).catch(() => {});
+      }
+      if (cert.email) {
+        await NGO.findOneAndUpdate(
+          { email: cert.email.toLowerCase().trim() },
+          { verified: true, certificateId: cert._id }
+        ).catch(() => {});
+      } else if (cert.orgName) {
+        await NGO.findOneAndUpdate(
+          { orgName: cert.orgName },
+          { verified: true, certificateId: cert._id }
+        ).catch(() => {});
+      }
     }
 
     res.json({

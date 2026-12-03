@@ -4,6 +4,7 @@ const User    = require("../models/User");
 const Donor   = require("../models/Donor");
 const NGO     = require("../models/NGO");
 const Admin   = require("../models/Admin");
+const { validateServiceArea, SERVICE_CENTERS } = require("../utils/locationGuard");
 const router  = express.Router();
 
 const sign = (id) => jwt.sign({ id }, process.env.JWT_SECRET || "foodshare_secret_key_2024", { expiresIn: "7d" });
@@ -110,6 +111,18 @@ router.post("/register", async (req, res) => {
     let createdRecord = null;
     let assignedRole = role;
 
+    // Enforce Sriperumbudur & Kanchipuram service area for NGOs (and city if provided)
+    let resolvedCity = "Kanchipuram";
+    let resolvedCoords = SERVICE_CENTERS.Kanchipuram;
+    if (role === "ngo" || (city && city.trim())) {
+      const areaCheck = validateServiceArea({ city: city || "Kanchipuram", address: pickupAddress });
+      if (!areaCheck.valid) {
+        return res.status(400).json({ message: areaCheck.message });
+      }
+      resolvedCity = areaCheck.city;
+      resolvedCoords = SERVICE_CENTERS[resolvedCity] || SERVICE_CENTERS.Kanchipuram;
+    }
+
     // Store in separate database collections based on role
     if (role === "admin") {
       createdRecord = await Admin.create({
@@ -127,8 +140,10 @@ router.post("/register", async (req, res) => {
         email: cleanEmail,
         password,
         phone: cleanPhone,
-        city: city || "Kanchipuram",
+        city: resolvedCity,
         pickupAddress: pickupAddress || "",
+        lat: resolvedCoords.lat,
+        lng: resolvedCoords.lng,
         peopleCount: parseInt(peopleCount) || 0,
         foodQuantity: parseInt(foodQuantity) || 0,
         foodType: foodType || "veg",
@@ -145,7 +160,7 @@ router.post("/register", async (req, res) => {
         email: cleanEmail,
         password,
         phone: cleanPhone,
-        city: city || "Kanchipuram",
+        city: resolvedCity,
         address: pickupAddress || "",
         role: "donor",
       });
@@ -161,7 +176,7 @@ router.post("/register", async (req, res) => {
         phone: cleanPhone,
         role: assignedRole,
         orgName: orgName || "",
-        city: city || "Kanchipuram",
+        city: resolvedCity,
       });
     } catch (e) {
       // Ignore if user collection had duplicate
@@ -178,7 +193,9 @@ router.post("/register", async (req, res) => {
         phone: cleanPhone,
         role: assignedRole,
         orgName: createdRecord.orgName || "",
-        city: createdRecord.city || "Kanchipuram",
+        city: createdRecord.city || resolvedCity,
+        verified: Boolean(createdRecord.verified),
+        pickupAddress: createdRecord.pickupAddress || "",
       },
     });
   } catch (err) {
@@ -256,6 +273,9 @@ router.post("/login", async (req, res) => {
           role: "ngo",
           orgName: ngoUser.orgName,
           city: ngoUser.city,
+          verified: Boolean(ngoUser.verified),
+          pickupAddress: ngoUser.pickupAddress || "",
+          peopleCount: ngoUser.peopleCount || 0,
         },
       });
     }

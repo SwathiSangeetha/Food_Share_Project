@@ -8,6 +8,7 @@ export default function LoginPage({ navigate, setUser }) {
   const [password, setPassword] = useState("");
   const [name, setName]         = useState("");
   const [phone, setPhone]       = useState("");
+  const [city, setCity]         = useState("Kanchipuram");
   const [role, setRole]         = useState("donor");
   const [error, setError]       = useState("");
   const [loading, setLoading]   = useState(false);
@@ -36,13 +37,12 @@ export default function LoginPage({ navigate, setUser }) {
       if (isLogin) {
         res = await loginUser(email, password);
       } else {
-        res = await registerUser({ name, email, password, phone, role });
+        res = await registerUser({ name, email, password, phone, city, role });
       }
 
       if (res.token && res.user) {
         localStorage.setItem("token", res.token);
         setUser(res.user);
-
         navigate("/home");
       } else {
         setError(res.message || "Invalid email or password");
@@ -182,6 +182,20 @@ export default function LoginPage({ navigate, setUser }) {
                 <span style={{ fontSize: 11, color: C.muted }}>
                   📱 Enter your 10-digit mobile number
                 </span>
+              </div>
+            )}
+
+            {!isLogin && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: C.mid }}>Service Area (Sriperumbudur & Kanchipuram only)</label>
+                <select
+                  value={city}
+                  onChange={e => setCity(e.target.value)}
+                  style={{ padding: "12px 16px", borderRadius: 12, border: `1.5px solid ${C.purpleLight}44`, outline: "none", fontSize: 15, background: C.white, color: C.dark }}
+                >
+                  <option value="Kanchipuram">Kanchipuram</option>
+                  <option value="Sriperumbudur">Sriperumbudur</option>
+                </select>
               </div>
             )}
 

@@ -263,9 +263,9 @@ export default function MatchResult({ navigate, donorData, user, onLogout }) {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 {[
                   ["📍 Address",   matched.address || matched.city || "Kanchipuram"],
-                  ["📞 Phone",     matched.phone],
-                  ["👤 Contact",   matched.contact],
-                  ["👥 Capacity",  `${matched.capacity} people/day`],
+                  ["📞 Phone",     matched.phone || "Contact not listed"],
+                  ["👤 Contact",   matched.contact || (matched.isExternal ? "Google Places Listing" : "—")],
+                  ["👥 Source",    matched.isExternal ? "Google Maps Places API" : `Verified NGO · ${matched.capacity || 100}/day`],
                   ["🍱 Your food", `${donorData?.quantity} ${donorData?.unit} of ${donorData?.foodName}`],
                   ["📅 Cooked",    donorData?.cookedDate ? `${new Date(donorData.cookedDate).toLocaleDateString("en-IN")} ${donorData?.cookedTime || ""}` : "—"],
                 ].map(([k, v]) => (
@@ -354,13 +354,18 @@ export default function MatchResult({ navigate, donorData, user, onLogout }) {
 
             {/* ── ACTIONS ── */}
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-              <Btn onClick={() => window.open(`tel:${matched.phone}`)} style={{ flex: 1, background: "#E8F5E9", color: "#2E7D32", padding: "14px", borderRadius: 12, fontSize: 14, border: "1px solid #A5D6A7" }}>
-                📞 Call {LABEL_MAP[matched.type]}
+              {matched.phone && (
+                <Btn onClick={() => window.open(`tel:${matched.phone}`)} style={{ flex: 1, background: "#E8F5E9", color: "#2E7D32", padding: "14px", borderRadius: 12, fontSize: 14, border: "1px solid #A5D6A7" }}>
+                  📞 Call {LABEL_MAP[matched.type] || "Organization"}
+                </Btn>
+              )}
+              <Btn onClick={() => navigate("/view-ngo")} style={{ flex: 1, background: gradAccent, color: C.white, padding: "14px", borderRadius: 12, fontSize: 14 }}>
+                📋 Track Request Status
               </Btn>
-              <Btn onClick={() => navigate("donor")} style={{ flex: 1, background: gradAccent, color: C.white, padding: "14px", borderRadius: 12, fontSize: 14 }}>
+              <Btn onClick={() => navigate("/donor-register")} style={{ flex: 1, background: C.purplePale, color: C.purple, padding: "14px", borderRadius: 12, fontSize: 14 }}>
                 🍱 Donate again
               </Btn>
-              <Btn onClick={() => navigate("home")} style={{ flex: 1, background: C.purplePale, color: C.purple, padding: "14px", borderRadius: 12, fontSize: 14 }}>
+              <Btn onClick={() => navigate("/home")} style={{ flex: 1, background: C.purplePale, color: C.purple, padding: "14px", borderRadius: 12, fontSize: 14 }}>
                 🏠 Home
               </Btn>
             </div>
@@ -372,8 +377,8 @@ export default function MatchResult({ navigate, donorData, user, onLogout }) {
               <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: 24, fontWeight: 700, color: C.dark, marginBottom: 12 }}>No match found today</h3>
               <p style={{ color: C.muted, fontSize: 15, lineHeight: 1.7, marginBottom: 28 }}>All nearby receivers have been served or are not in need. Please try again tomorrow.</p>
               <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
-                <Btn onClick={() => navigate("donor")} style={{ background: gradAccent, color: C.white, padding: "13px 28px", borderRadius: 50 }}>Try again</Btn>
-                <Btn onClick={() => navigate("home")} style={{ background: C.purplePale, color: C.purple, padding: "13px 28px", borderRadius: 50 }}>Back to home</Btn>
+                <Btn onClick={() => navigate("/donor-register")} style={{ background: gradAccent, color: C.white, padding: "13px 28px", borderRadius: 50 }}>Try again</Btn>
+                <Btn onClick={() => navigate("/home")} style={{ background: C.purplePale, color: C.purple, padding: "13px 28px", borderRadius: 50 }}>Back to home</Btn>
               </div>
             </div>
           )}

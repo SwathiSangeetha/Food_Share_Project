@@ -326,20 +326,109 @@ export function Navbar({
         {user ? (
           <>
             {user.role === "admin" && (
-              <Btn
-                onClick={() => navigate("/admin-dashboard")}
-                style={{
-                  background: C.purplePale,
-                  color: C.purple,
-                  padding: "8px 18px",
-                  borderRadius: 50,
-                  border: `1.5px solid ${C.purpleLight}`,
-                  fontSize: 13,
-                  fontWeight: 700,
-                }}
-              >
-                🛡️ Admin Dashboard
-              </Btn>
+              <>
+                <Btn
+                  onClick={() => navigate("/admin-dashboard")}
+                  style={{
+                    background: C.purplePale,
+                    color: C.purple,
+                    padding: "8px 18px",
+                    borderRadius: 50,
+                    border: `1.5px solid ${C.purpleLight}`,
+                    fontSize: 13,
+                    fontWeight: 700,
+                  }}
+                >
+                  🛡️ Admin Dashboard
+                </Btn>
+                <Btn
+                  onClick={() => navigate("/ngo-register")}
+                  style={{
+                    background: "transparent",
+                    color: C.mid,
+                    padding: "8px 14px",
+                    borderRadius: 50,
+                    border: `1px solid ${C.purpleLight}66`,
+                    fontSize: 13,
+                  }}
+                >
+                  I am NGO
+                </Btn>
+                <Btn
+                  onClick={() => navigate("/donor-register")}
+                  style={{
+                    background: "transparent",
+                    color: C.mid,
+                    padding: "8px 14px",
+                    borderRadius: 50,
+                    border: `1px solid ${C.purpleLight}66`,
+                    fontSize: 13,
+                  }}
+                >
+                  I am Donor
+                </Btn>
+              </>
+            )}
+
+            {user.role === "donor" && (
+              <>
+                <Btn
+                  onClick={() => navigate("/donor-register")}
+                  style={{
+                    background: gradAccent,
+                    color: C.white,
+                    padding: "8px 16px",
+                    borderRadius: 50,
+                    fontSize: 13,
+                  }}
+                >
+                  🍽️ I am Donor
+                </Btn>
+                <Btn
+                  onClick={() => navigate("/view-ngo")}
+                  style={{
+                    background: C.purplePale,
+                    color: C.purple,
+                    padding: "8px 16px",
+                    borderRadius: 50,
+                    border: `1.5px solid ${C.purpleLight}`,
+                    fontSize: 13,
+                    fontWeight: 700,
+                  }}
+                >
+                  🏛️ View NGO
+                </Btn>
+              </>
+            )}
+
+            {user.role === "ngo" && (
+              <>
+                <Btn
+                  onClick={() => navigate("/ngo-register")}
+                  style={{
+                    background: "transparent",
+                    color: C.mid,
+                    padding: "8px 16px",
+                    borderRadius: 50,
+                    border: `1px solid ${C.purpleLight}66`,
+                    fontSize: 13,
+                  }}
+                >
+                  🏛️ I am NGO
+                </Btn>
+                <Btn
+                  onClick={() => navigate("/view-donations")}
+                  style={{
+                    background: gradAccent,
+                    color: C.white,
+                    padding: "8px 16px",
+                    borderRadius: 50,
+                    fontSize: 13,
+                  }}
+                >
+                  📦 View Donations
+                </Btn>
+              </>
             )}
 
             <Btn

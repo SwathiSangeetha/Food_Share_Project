@@ -1,32 +1,97 @@
-// ── donations.js ──────────────────────────────────────────────
-const express  = require("express");
+const express = require("express");
 const Donation = require("../models/Donation");
+const DonationRequest = require("../models/DonationRequest");
 const Receiver = require("../models/Receiver");
-const Donor    = require("../models/Donor");
-const router   = express.Router();
+const Donor = require("../models/Donor");
+const NGO = require("../models/NGO");
+const Notification = require("../models/Notification");
+const { attachUserIfPresent } = require("../middleware/authMiddleware");
+const { validateServiceArea, haversineKm, buildCityRegex } = require("../utils/locationGuard");
 
-// POST /api/donations — create donation + mark receiver as served
+const router = express.Router();
+router.use(attachUserIfPresent);
+
+// POST /api/donations — create food donation (restricted to Sriperumbudur & Kanchipuram)
 router.post("/", async (req, res) => {
   try {
-    const { matchedReceiverId, ...rest } = req.body;
-    const donation = await Donation.create({
-      ...rest,
-      matchedReceiver: matchedReceiverId,
-      status: "assigned",
+    const {
+      matchedReceiverId,
+      selectedOrganization,
+      sendRequest,
+      ...rest
+    } = req.body;
+
+    // Enforce Sriperumbudur & Kanchipuram location restriction
+    const areaCheck = validateServiceArea({
+      city: rest.city || rest.location,
+      address: rest.pickupAddress,
+      lat: rest.donorLat,
+      lng: rest.donorLng,
     });
 
-    // Also store/update donor record in the Donor collection
-    if (rest.donorEmail) {
+    if (!areaCheck.valid) {
+      return res.status(400).json({ success: false, message: areaCheck.message });
+    }
+
+    const cleanCity = areaCheck.city;
+    const donorLat = rest.donorLat !== undefined ? Number(rest.donorLat) : areaCheck.lat;
+    const donorLng = rest.donorLng !== undefined ? Number(rest.donorLng) : areaCheck.lng;
+
+    // Determine initial status:
+    // If donor chose an organization and wants to send request immediately -> "Pending"
+    // Otherwise -> "Available"
+    const hasSelectedOrg = Boolean(selectedOrganization?.name || matchedReceiverId);
+    const shouldSendRequest = sendRequest === true || (hasSelectedOrg && sendRequest !== false);
+    const initialStatus = shouldSendRequest ? "Pending" : "Available";
+
+    let orgSnapshot = selectedOrganization ? { ...selectedOrganization } : null;
+
+    // If legacy matchedReceiverId was passed without selectedOrganization, hydrate from Receiver
+    if (!orgSnapshot && matchedReceiverId) {
+      const rec = await Receiver.findById(matchedReceiverId).lean().catch(() => null);
+      if (rec) {
+        orgSnapshot = {
+          source: rec.type === "ngo" ? "receiver" : "receiver",
+          receiverId: rec._id,
+          name: rec.name,
+          type: rec.type,
+          address: rec.address,
+          city: rec.city,
+          phone: rec.phone || "",
+          contact: rec.contact || "",
+          lat: rec.lat,
+          lng: rec.lng,
+          distanceKm: haversineKm(donorLat, donorLng, rec.lat, rec.lng),
+          verified: Boolean(rec.verified),
+        };
+      }
+    }
+
+    const donation = await Donation.create({
+      ...rest,
+      donorUserId: req.authUser?.id || rest.donorUserId || undefined,
+      donorEmail: (rest.donorEmail || req.authUser?.email || "").toLowerCase().trim(),
+      city: cleanCity,
+      location: rest.location || cleanCity,
+      donorLat,
+      donorLng,
+      matchedReceiver: matchedReceiverId || orgSnapshot?.receiverId || undefined,
+      selectedOrganization: orgSnapshot || undefined,
+      status: initialStatus,
+    });
+
+    // Upsert donor record in Donor collection
+    if (donation.donorEmail) {
       try {
         await Donor.findOneAndUpdate(
-          { email: rest.donorEmail },
+          { email: donation.donorEmail },
           {
             $setOnInsert: {
-              name: rest.donorName || "Food Donor",
-              password: "Donor@User2024!", // placeholder if not registered via login
-              phone: rest.donorPhone || "9876543210",
-              city: rest.city || "Kanchipuram",
-              address: rest.pickupAddress || "",
+              name: donation.donorName || "Food Donor",
+              password: "Donor@User2024!",
+              phone: donation.donorPhone || "9876543210",
+              city: cleanCity,
+              address: donation.pickupAddress || "",
               role: "donor",
             },
             $inc: { donationsCount: 1 },
@@ -38,26 +103,124 @@ router.post("/", async (req, res) => {
       }
     }
 
-    // Mark receiver as served today
-    if (matchedReceiverId) {
-      const today = new Date().toISOString().split("T")[0];
-      await Receiver.findByIdAndUpdate(matchedReceiverId, {
-        servedToday: true,
-        lastServedDate: today,
-        inNeed: false,
+    let createdRequest = null;
+    if (shouldSendRequest && orgSnapshot?.name) {
+      // Find matching NGO email if registered NGO
+      let orgEmail = orgSnapshot.orgEmail || "";
+      let ngoId = orgSnapshot.ngoId || undefined;
+      if (!ngoId && orgSnapshot.type === "ngo") {
+        const matchedNgo = await NGO.findOne({
+          orgName: { $regex: new RegExp(`^${orgSnapshot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
+        }).lean().catch(() => null);
+        if (matchedNgo) {
+          ngoId = matchedNgo._id;
+          orgEmail = matchedNgo.email;
+        }
+      }
+
+      const dist = orgSnapshot.distanceKm !== undefined
+        ? Number(orgSnapshot.distanceKm)
+        : orgSnapshot.lat && orgSnapshot.lng
+          ? haversineKm(donorLat, donorLng, orgSnapshot.lat, orgSnapshot.lng)
+          : 0;
+
+      createdRequest = await DonationRequest.create({
+        donation: donation._id,
+        donorUserId: donation.donorUserId,
+        donorName: donation.donorName,
+        donorEmail: donation.donorEmail,
+        donorPhone: donation.donorPhone,
+        targetOrg: {
+          source: orgSnapshot.source === "google_places" ? "google_places" : ngoId ? "ngo" : "receiver",
+          ngoId,
+          receiverId: orgSnapshot.receiverId || matchedReceiverId || undefined,
+          placeId: orgSnapshot.placeId || "",
+          orgName: orgSnapshot.name,
+          orgType: orgSnapshot.type || "ngo",
+          orgEmail,
+          address: orgSnapshot.address || "",
+          city: orgSnapshot.city || cleanCity,
+          phone: orgSnapshot.phone || "",
+          lat: orgSnapshot.lat,
+          lng: orgSnapshot.lng,
+          verified: Boolean(orgSnapshot.verified),
+        },
+        foodName: donation.foodName,
+        quantity: donation.quantity,
+        unit: donation.unit,
+        foodType: donation.foodType,
+        pickupAddress: donation.pickupAddress,
+        city: cleanCity,
+        donorLat,
+        donorLng,
+        distanceKm: dist,
+        status: "Pending",
       });
+
+      if (orgEmail) {
+        await Notification.create({
+          recipientEmail: orgEmail,
+          recipientRole: "ngo",
+          title: "New Food Donation Request",
+          message: `${donation.donorName} sent a request for ${donation.quantity} ${donation.unit} of ${donation.foodName} (${dist} km away).`,
+          type: "request",
+          relatedDonationId: donation._id,
+          relatedRequestId: createdRequest._id,
+        }).catch(() => {});
+      }
     }
 
-    res.json({ success: true, donation });
+    res.status(201).json({ success: true, donation, request: createdRequest });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error("Create donation error:", err);
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
-// GET /api/donations — all donations
+// GET /api/donations/my — donations for logged-in donor with linked requests
+router.get("/my", async (req, res) => {
+  try {
+    const email = (req.authUser?.email || req.query.email || "").toLowerCase().trim();
+    if (!email) {
+      return res.status(400).json({ success: false, message: "Donor email is required." });
+    }
+
+    const donations = await Donation.find({ donorEmail: email })
+      .populate("matchedReceiver", "name type city address phone")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const donationIds = donations.map(d => d._id);
+    const requests = await DonationRequest.find({ donation: { $in: donationIds } })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const reqByDonation = {};
+    requests.forEach(r => {
+      const k = String(r.donation);
+      if (!reqByDonation[k]) reqByDonation[k] = [];
+      reqByDonation[k].push(r);
+    });
+
+    const enriched = donations.map(d => ({
+      ...d,
+      requests: reqByDonation[String(d._id)] || [],
+    }));
+
+    res.json({ success: true, donations: enriched });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// GET /api/donations — list donations (filtered to Sriperumbudur & Kanchipuram)
 router.get("/", async (req, res) => {
   try {
-    const donations = await Donation.find()
+    const { status, city } = req.query;
+    const filter = { city: buildCityRegex(city) };
+    if (status) filter.status = status;
+
+    const donations = await Donation.find(filter)
       .populate("matchedReceiver", "name type city address")
       .sort({ createdAt: -1 })
       .limit(50);
@@ -67,18 +230,70 @@ router.get("/", async (req, res) => {
   }
 });
 
-// PATCH /api/donations/:id/status
+// PATCH /api/donations/:id/status — update status (Available, Pending, Accepted, Rejected, Completed, Cancelled)
 router.patch("/:id/status", async (req, res) => {
   try {
     const { status } = req.body;
-    const donation = await Donation.findByIdAndUpdate(
-      req.params.id,
-      { status, updatedAt: new Date() },
-      { new: true }
-    );
-    res.json(donation);
+    const allowedStatuses = [
+      "Available", "Pending", "Accepted", "Rejected", "Completed", "Cancelled",
+      "posted", "assigned", "accepted", "collected", "served", "expired",
+    ];
+    if (!allowedStatuses.includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid donation status." });
+    }
+
+    const existing = await Donation.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Donation not found." });
+    }
+
+    const update = { status, updatedAt: new Date() };
+    if (status === "Completed") update.completedAt = new Date();
+    if (status === "Cancelled") update.cancelledAt = new Date();
+
+    const donation = await Donation.findByIdAndUpdate(req.params.id, update, { new: true });
+
+    if (status === "Cancelled") {
+      const pendingReqs = await DonationRequest.find({ donation: donation._id, status: "Pending" });
+      await DonationRequest.updateMany(
+        { donation: donation._id, status: "Pending" },
+        { $set: { status: "Cancelled", responseNote: "Cancelled by donor", respondedAt: new Date() } }
+      );
+      for (const pr of pendingReqs) {
+        if (pr.targetOrg?.orgEmail) {
+          await Notification.create({
+            recipientEmail: pr.targetOrg.orgEmail,
+            recipientRole: "ngo",
+            title: "Donation Cancelled",
+            message: `${donation.donorName} cancelled the donation of ${donation.foodName}.`,
+            type: "cancelled",
+            relatedDonationId: donation._id,
+            relatedRequestId: pr._id,
+          }).catch(() => {});
+        }
+      }
+    }
+
+    if (status === "Completed") {
+      await DonationRequest.updateMany(
+        { donation: donation._id, status: "Accepted" },
+        { $set: { status: "Completed", completedAt: new Date() } }
+      );
+      if (donation.donorEmail) {
+        await Notification.create({
+          recipientEmail: donation.donorEmail,
+          recipientRole: "donor",
+          title: "Donation Handover Completed",
+          message: `Handover for ${donation.foodName} (${donation.quantity} ${donation.unit}) has been marked Completed.`,
+          type: "completed",
+          relatedDonationId: donation._id,
+        }).catch(() => {});
+      }
+    }
+
+    res.json({ success: true, donation });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
