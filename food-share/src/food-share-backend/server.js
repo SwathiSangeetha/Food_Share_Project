@@ -12,9 +12,12 @@ const app = express();
 app.use(cors({
     origin: process.env.FRONTEND_URL
         ? process.env.FRONTEND_URL.split(",").map(url => url.trim())
-        : true,
-    credentials: true
+        : ["https://food-share-project-qxdq-7a7syxhif-swathi-274a.vercel.app"],
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
 }));
+app.options("*", cors());
 
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
