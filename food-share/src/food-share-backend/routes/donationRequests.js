@@ -290,7 +290,13 @@ router.patch("/:id/respond", async (req, res) => {
     const responderEmail = req.authUser?.email || request.targetOrg.orgEmail || "";
 
     if (action === "accept") {
-      // ATOMIC LOCK: Only accept if Donation is not already Accepted, Completed, or Cancelled
+      // Verify NGO is verified
+      if (req.authUser?.role === "ngo") {
+        const ngoRec = await NGO.findOne({ email: (req.authUser.email || "").toLowerCase() }).lean();
+        if (!ngoRec?.verified) {
+          return res.status(403).json({ success: false, message: "Only verified NGOs can accept donations." });
+        }
+      }
       const claimedDonation = await Donation.findOneAndUpdate(
         {
           _id: request.donation,

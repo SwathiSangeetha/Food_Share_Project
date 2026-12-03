@@ -33,7 +33,16 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ success: false, message: areaCheck.message });
     }
 
-    const cleanCity = areaCheck.city;
+    if ((rest.foodCondition || "").toLowerCase() === "spoiled") {
+      return res.status(400).json({ success: false, message: "Spoiled food cannot be donated." });
+    }
+
+    const THRESHOLDS = { kg: 20, packets: 100, plates: 100, boxes: 100 };
+    const unit = (rest.unit || "").toLowerCase();
+    const qty = Number(rest.quantity) || 0;
+    if (selectedOrganization?.type === "ngo" && qty <= (THRESHOLDS[unit] ?? 0)) {
+      return res.status(400).json({ success: false, message: "Quantity below threshold; NGOs cannot be suggested." });
+    }
     const donorLat = rest.donorLat !== undefined ? Number(rest.donorLat) : areaCheck.lat;
     const donorLng = rest.donorLng !== undefined ? Number(rest.donorLng) : areaCheck.lng;
 
@@ -100,6 +109,61 @@ router.post("/", async (req, res) => {
         );
       } catch (donorErr) {
         console.warn("Could not upsert donor collection record:", donorErr.message);
+      }
+    }
+
+    // Stage 1: auto-enquiry to nearby verified NGOs when no direct match
+    let createdEnquiries = [];
+    if (shouldSendRequest && !orgSnapshot) {
+      const THRESHOLDS = { kg: 20, packets: 100, plates: 100, boxes: 100 };
+      const unit = (rest.unit || "kg").toLowerCase();
+      const qty = Number(rest.quantity) || 0;
+      const isHighVolume = qty > (THRESHOLDS[unit] ?? 0);
+      const isSpoiled = (rest.foodCondition || "").toLowerCase() === "spoiled";
+      if (isHighVolume && !isSpoiled) {
+        const ngos = await NGO.find({ verified: true }).lean().catch(() => []);
+        const nearby = ngos
+          .map(n => ({ ...n, distanceKm: haversineKm(donorLat, donorLng, n.lat, n.lng) }))
+          .filter(n => n.distanceKm <= 30)
+          .filter(n => !n.foodType || n.foodType === rest.foodType || rest.foodType === "veg")
+          .filter(n => !n.foodQuantity || n.foodQuantity <= qty)
+          .sort((a, b) => a.distanceKm - b.distanceKm)
+          .slice(0, 5);
+        for (const n of nearby) {
+          const exists = await DonationRequest.findOne({ donation: donation._id, "targetOrg.ngoId": n._id }).lean();
+          if (exists) continue;
+          const r = await DonationRequest.create({
+            donation: donation._id,
+            donorUserId: donation.donorUserId,
+            donorName: donation.donorName,
+            donorEmail: donation.donorEmail,
+            donorPhone: donation.donorPhone,
+            targetOrg: {
+              source: "ngo",
+              ngoId: n._id,
+              orgName: n.orgName,
+              orgType: "ngo",
+              orgEmail: n.email,
+              address: n.pickupAddress || "",
+              city: n.city,
+              phone: n.phone,
+              lat: n.lat,
+              lng: n.lng,
+              verified: true,
+            },
+            foodName: donation.foodName,
+            quantity: donation.quantity,
+            unit: donation.unit,
+            foodType: donation.foodType,
+            pickupAddress: donation.pickupAddress,
+            city: cleanCity,
+            donorLat,
+            donorLng,
+            distanceKm: n.distanceKm,
+            status: "Pending",
+          });
+          createdEnquiries.push(r);
+        }
       }
     }
 
@@ -170,7 +234,7 @@ router.post("/", async (req, res) => {
       }
     }
 
-    res.status(201).json({ success: true, donation, request: createdRequest });
+    res.status(201).json({ success: true, donation, request: createdRequest, enquiries: createdEnquiries });
   } catch (err) {
     console.error("Create donation error:", err);
     res.status(500).json({ success: false, message: err.message });

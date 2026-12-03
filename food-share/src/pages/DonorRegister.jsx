@@ -188,6 +188,7 @@ export default function DonorRegister({ navigate, user, onLogout }) {
     cookedDate: "",
     cookedTime: "",
     foodType: "veg",
+    foodCondition: "Fresh",
     city: defaultCity,
     pickupAddress: "",
     landmark: "",
@@ -234,7 +235,9 @@ export default function DonorRegister({ navigate, user, onLogout }) {
     setForm(f => ({ ...f, foodItems: f.foodItems.filter(item => item.id !== id) }));
   };
 
-  const foodSummaryName = form.foodItems.map(i => i.name).filter(Boolean).join(", ");
+  const THRESHOLDS = { kg: 20, packets: 100, plates: 100, boxes: 100 };
+  const primaryUnit = (form.foodItems[0]?.unit || "kg").toLowerCase();
+  const isHighVolume = foodSummaryQty > (THRESHOLDS[primaryUnit] ?? 0);
   const foodSummaryQty  = form.foodItems.reduce((s, i) => s + (parseFloat(i.quantity) || 0), 0);
   const allFoodFilled   = form.foodItems.every(i => i.name.trim() && i.quantity);
 
@@ -291,30 +294,37 @@ export default function DonorRegister({ navigate, user, onLogout }) {
       setResolvedCity(city);
       upd(1, { status: "done", detail: `📍 ${geo.formattedAddress}` });
 
-      // Step 3: Registered & Verified NGOs from MongoDB
+      const THRESHOLDS = { kg: 20, packets: 100, plates: 100, boxes: 100 };
+      const primaryUnit = (form.foodItems[0]?.unit || "kg").toLowerCase();
+      const threshold = THRESHOLDS[primaryUnit] ?? 0;
+      const isHighVolume = foodSummaryQty > threshold;
+
+      // Step 3: Registered & Verified NGOs from MongoDB (only for high volume)
       upd(2, { status: "active", detail: "Fetching registered & verified NGOs…" });
       let ngos = [];
-      try {
-        const ngoRes = await fetchVerifiedNgos({
-          lat: geo.lat,
-          lng: geo.lng,
-          qty: foodSummaryQty || 10,
-          foodType: form.foodType || "veg",
-        });
-        ngos = (ngoRes.ngos || []).map(n => ({
-          ...n,
-          id: n.id || n._id,
-          isExternal: false,
-          verified: true,
-        }));
-      } catch {
-        upd(2, { status: "error", detail: "Backend not reachable on port 5000" });
-        setPipeErr("network");
-        setRunning(false);
-        return;
+      if (isHighVolume) {
+        try {
+          const ngoRes = await fetchVerifiedNgos({
+            lat: geo.lat,
+            lng: geo.lng,
+            qty: foodSummaryQty || 10,
+            foodType: form.foodType || "veg",
+          });
+          ngos = (ngoRes.ngos || []).map(n => ({
+            ...n,
+            id: n.id || n._id,
+            isExternal: false,
+            verified: true,
+          }));
+        } catch {
+          upd(2, { status: "error", detail: "Backend not reachable on port 5000" });
+          setPipeErr("network");
+          setRunning(false);
+          return;
+        }
       }
       setVerifiedNgos(ngos);
-      upd(2, { status: "done", detail: `${ngos.length} verified NGO(s) found nearby` });
+      upd(2, { status: "done", detail: isHighVolume ? `${ngos.length} verified NGO(s) found nearby` : "Low quantity — skipping NGOs" });
 
       // Step 4: Externally Discovered Temples & Hospitals via Google Maps Places API
       upd(3, { status: "active", detail: "Searching Google Places for nearby temples & hospitals…" });
@@ -365,6 +375,11 @@ export default function DonorRegister({ navigate, user, onLogout }) {
   const handleSaveDonation = async (sendRequest) => {
     setLoading(true);
     setSubmitErr("");
+    if (form.foodCondition === "Spoiled") {
+      setSubmitErr("Spoiled food cannot be donated.");
+      setLoading(false);
+      return;
+    }
 
     try {
       const payload = {
@@ -380,6 +395,7 @@ export default function DonorRegister({ navigate, user, onLogout }) {
         quantity: foodSummaryQty,
         unit: form.foodItems[0]?.unit || "kg",
         foodType: form.foodType,
+        foodCondition: form.foodCondition,
         cookedAt: combinedDT?.toISOString(),
         pickupAddress: form.pickupAddress,
         location: resolvedCity || form.city,
@@ -651,6 +667,20 @@ export default function DonorRegister({ navigate, user, onLogout }) {
                   </div>
                 </div>
 
+                {/* Food condition */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: C.mid }}>Food condition <span style={{ color: C.pink }}>*</span></label>
+                  <select name="foodCondition" value={form.foodCondition} onChange={set} required style={{ ...iStyle, cursor: "pointer" }}>
+                    <option value="Fresh">Fresh</option>
+                    <option value="Spoiled">Spoiled</option>
+                  </select>
+                  {form.foodCondition === "Spoiled" && (
+                    <div style={{ background: "#FFEBEE", border: "1px solid #EF9A9A", borderRadius: 10, padding: "10px 14px", fontSize: 13, color: "#C62828", fontWeight: 600 }}>
+                      ⚠️ Spoiled food cannot be donated.
+                    </div>
+                  )}
+                </div>
+
                 {/* Date + Time */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <label style={{ fontSize: 13, fontWeight: 600, color: C.mid }}>When was the food cooked? <span style={{ color: C.pink }}>*</span></label>
@@ -689,7 +719,7 @@ export default function DonorRegister({ navigate, user, onLogout }) {
                 <div style={{ display: "flex", gap: 12, marginTop: 8 }}>
                   <Btn onClick={() => setStep(0)} style={{ flex: 1, background: C.purplePale, color: C.purple, padding: "14px", borderRadius: 12 }}>← Back</Btn>
                   <Btn onClick={enterReview}
-                    disabled={!allFoodFilled || !form.cookedDate || !form.cookedTime || !form.pickupAddress || !form.city || (safety && !safety.ok)}
+                    disabled={!allFoodFilled || !form.cookedDate || !form.cookedTime || !form.pickupAddress || !form.city || (safety && !safety.ok) || form.foodCondition === "Spoiled"}
                     style={{ flex: 2, background: gradAccent, color: C.white, padding: "14px", borderRadius: 12 }}>
                     Discover nearby organizations →
                   </Btn>
@@ -768,7 +798,7 @@ export default function DonorRegister({ navigate, user, onLogout }) {
                       </div>
 
                       {/* Section 1: Registered & Verified NGOs (from MongoDB) */}
-                      {(typeFilter === "all" || typeFilter === "ngo") && (
+                      {isHighVolume && (typeFilter === "all" || typeFilter === "ngo") && (
                         <div style={{ background: C.purplePale, borderRadius: 16, padding: "14px", border: `1px solid ${C.purpleLight}55` }}>
                           <div style={{ fontSize: 12, fontWeight: 700, color: C.purple, marginBottom: 10, display: "flex", justifyContent: "space-between" }}>
                             <span>✅ REGISTERED & VERIFIED NGOs ({filteredNgos.length})</span>
