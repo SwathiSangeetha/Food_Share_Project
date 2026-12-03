@@ -30,7 +30,12 @@ export default function LoginPage({ navigate, setUser }) {
       }
     }
 
-    setLoading(true);
+     if (!isLogin && role === "ngo") {
+       navigate("/ngo-register");
+       return;
+     }
+     setLoading(true);
+
 
     try {
       let res;
@@ -115,9 +120,27 @@ export default function LoginPage({ navigate, setUser }) {
                   >
                     🍽️ Food Donor
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setRole("admin")}
+                   <button
+                     type="button"
+                     onClick={() => setRole("ngo")}
+                     style={{
+                       flex: 1,
+                       padding: "10px",
+                       borderRadius: 10,
+                       border: `1.5px solid ${role === "ngo" ? C.purple : `${C.purpleLight}55`}`,
+                       background: role === "ngo" ? C.purplePale : C.white,
+                       color: role === "ngo" ? C.purple : C.muted,
+                       fontWeight: 700,
+                       fontSize: 13,
+                       cursor: "pointer",
+                     }}
+                   >
+                     🏛️ NGO
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setRole("admin")}
+
                     style={{
                       flex: 1,
                       padding: "10px",
@@ -221,20 +244,9 @@ export default function LoginPage({ navigate, setUser }) {
             </button>
           </div>
 
-          <div style={{ textAlign: "center", marginTop: 16, paddingTop: 16, borderTop: `1px solid ${C.purpleLight}33` }}>
-            <button
-              type="button"
-              onClick={() => navigate("/ngo-register")}
-              style={{ background: "none", border: "none", color: C.pink, fontWeight: 600, fontSize: 13, cursor: "pointer" }}
-            >
-              🏛️ Register as an NGO & upload 12A Certificate →
-            </button>
-          </div>
+           <div style={{ textAlign: "center", marginTop: 16, paddingTop: 16, borderTop: `1px solid ${C.purpleLight}33` }}>
+           </div>
 
-          {/* Quick Demo Helper Hint */}
-          <div style={{ textAlign: "center", marginTop: 14, fontSize: 11, color: C.muted }}>
-            Admin Access: <span style={{ fontWeight: 600, color: C.purple }}>admin@foodshare.org</span> / <span style={{ fontWeight: 600, color: C.purple }}>Admin@FoodShare2024!</span>
-          </div>
         </div>
       </div>
     </>
