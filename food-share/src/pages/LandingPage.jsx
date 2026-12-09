@@ -130,12 +130,6 @@ export default function LandingPage({ navigate, user, onLogout }) {
         >
           🏛️ View NGO
         </Btn>
-        <Btn
-          onClick={() => navigate("/donor-flow")}
-          style={{ background: "rgba(255,255,255,0.1)", color: C.white, padding: "14px 32px", borderRadius: 50, fontSize: 16, border: "2px solid rgba(255,255,255,0.35)" }}
-        >
-          📋 How It Works
-        </Btn>
       </>
     );
   };

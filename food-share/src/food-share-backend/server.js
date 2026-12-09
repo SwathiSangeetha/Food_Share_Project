@@ -236,6 +236,11 @@ app.use(
     require("./routes/admin")
 );
 
+app.use(
+    "/api/directory",
+    require("./routes/directory")
+);
+
 // ==========================================
 // 9. NOT FOUND HANDLER
 // ==========================================

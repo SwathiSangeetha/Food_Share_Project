@@ -59,6 +59,16 @@ export async function fetchNearbyReceivers({ lat, lng, qty, foodType, city }) {
   return data.receivers || [];
 }
 
+export async function fetchNearbyDirectory({ lat, lng, qty, unit, foodType, city }) {
+  const params = new URLSearchParams({ lat, lng, qty, unit, foodType });
+  if (city) params.append("city", city);
+
+  const res = await fetch(`${API_BASE}/directory/nearby?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return res.json();
+}
+
 // ── Donations ─────────────────────────────────────────────────
 export async function submitDonation(data) {
   const res = await fetch(`${API_BASE}/donations`, {
@@ -300,5 +310,45 @@ export async function fetchAdminDonations(params = {}) {
 export async function fetchAdminRequests(params = {}) {
   const query = new URLSearchParams(params).toString();
   const res = await fetch(`${API_BASE}/admin/requests${query ? `?${query}` : ""}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+// ── Directory (NGOs, Temples, Hospitals from Database) ─────────────
+export async function fetchDirectory({ city, type } = {}) {
+  const params = new URLSearchParams();
+  if (city) params.append("city", city);
+  if (type) params.append("type", type);
+  const res = await fetch(`${API_BASE}/directory${params ? `?${params}` : ""}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchDirectoryById(id) {
+  const res = await fetch(`${API_BASE}/directory/${id}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function fetchAdminDirectory({ city, type, verified, active } = {}) {
+  const params = new URLSearchParams();
+  if (city) params.append("city", city);
+  if (type) params.append("type", type);
+  if (verified !== undefined) params.append("verified", verified);
+  if (active !== undefined) params.append("active", active);
+  const res = await fetch(`${API_BASE}/directory/admin/all${params ? `?${params}` : ""}`, { headers: getAuthHeaders() });
+  return res.json();
+}
+
+export async function approveOrganisation(id) {
+  const res = await fetch(`${API_BASE}/directory/admin/approve/${id}`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+  });
+  return res.json();
+}
+
+export async function rejectOrganisation(id) {
+  const res = await fetch(`${API_BASE}/directory/admin/reject/${id}`, {
+    method: "PATCH",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+  });
   return res.json();
 }

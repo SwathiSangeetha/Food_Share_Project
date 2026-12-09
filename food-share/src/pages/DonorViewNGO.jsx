@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { C, gradAccent, gradBanner, Btn, Navbar } from "../shared";
-import { CITY_COORDS, discoverExternalPlaces, normalizeServiceCity, smartGeocode } from "../mapsUtil";
+import { CITY_COORDS, normalizeServiceCity } from "../mapsUtil";
 import {
   fetchVerifiedNgos,
+  fetchDirectory,
   fetchMyDonations,
   fetchDonorRequests,
   updateDonationStatus,
@@ -47,37 +48,48 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
     setAreaError("");
     setPlacesNotice("");
 
-    let refLat = CITY_COORDS[city]?.lat || 12.8342;
-    let refLng = CITY_COORDS[city]?.lng || 79.7036;
-
-    if (addr.trim()) {
-      const geo = await smartGeocode(city, addr);
-      if (geo.outOfServiceArea) {
-        setAreaError(geo.error || "Search restricted to Sriperumbudur and Kanchipuram only.");
-        setVerifiedNgos([]);
-        setExternalOrgs([]);
-        setLoadingOrgs(false);
-        return;
-      }
-      refLat = geo.lat;
-      refLng = geo.lng;
-    }
-
     try {
-      const ngoRes = await fetchVerifiedNgos({ lat: refLat, lng: refLng, city });
-      setVerifiedNgos((ngoRes.ngos || []).map(n => ({ ...n, isExternal: false, verified: true })));
+      // Fetch all organizations from database by city
+      const dirRes = await fetchDirectory({ city });
+      
+      if (dirRes.success && dirRes.data) {
+        // Separate by type
+        const ngos = dirRes.data.filter(o => o.type === 'NGO');
+        const templeData = dirRes.data.filter(o => o.type === 'Temple');
+        const hospitalData = dirRes.data.filter(o => o.type === 'Hospital');
+        
+        setVerifiedNgos(ngos.map(n => ({ 
+          ...n, 
+          orgName: n.name,
+          isExternal: false, 
+          verified: n.verified || false 
+        })));
+        setTemples(templeData.map(t => ({ 
+          ...t, 
+          name: t.name,
+          type: 'temple',
+          isExternal: true,
+          verified: t.verified || false
+        })));
+        setHospitals(hospitalData.map(h => ({ 
+          ...h, 
+          name: h.name,
+          type: 'hospital',
+          isExternal: true,
+          verified: h.verified || false
+        })));
+        setExternalOrgs([...templeData, ...hospitalData].map(o => ({
+          ...o,
+          name: o.name,
+          isExternal: true,
+          verified: o.verified || false
+        })));
+      }
     } catch (err) {
-      console.error("Failed to fetch verified NGOs:", err);
+      console.error("Failed to fetch directory:", err);
+      setPlacesNotice("Failed to load organizations from database");
     }
-
-    const placesRes = await discoverExternalPlaces({ lat: refLat, lng: refLng, radiusMeters: 15000 });
-    setExternalOrgs(placesRes.all || []);
-    // Separate temples and hospitals
-    setTemples((placesRes.all || []).filter(p => p.type === "temple"));
-    setHospitals((placesRes.all || []).filter(p => p.type === "hospital"));
-    if (placesRes.error) {
-      setPlacesNotice(placesRes.error);
-    }
+    
     setLoadingOrgs(false);
   };
 
@@ -150,19 +162,28 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
     );
   };
 
-  const filteredNgos = verifiedNgos.filter(matches).sort((a, b) => a.distanceKm - b.distanceKm);
-  const filteredExternal = externalOrgs.filter(matches).sort((a, b) => a.distanceKm - b.distanceKm);
+  const filteredNgos = verifiedNgos.filter(matches);
+  const filteredTemples = temples.filter(matches);
+  const filteredHospitals = hospitals.filter(matches);
+  const filteredExternal = externalOrgs.filter(matches);
 
   const renderOrgCard = (org) => {
-    const ico = org.type === "ngo" ? "🏛️" : org.type === "temple" ? "🛕" : "🏥";
+    const ico = org.type === "NGO" ? "🏛️" : org.type === "Temple" ? "🛕" : "🏥";
+    const name = org.orgName || org.name || "Unknown";
+    const address = org.address || org.pickupAddress || "Address not available";
+    const phone = org.phoneNumber || org.phone || "Not available";
+    const city = org.city || selectedCity;
+    const isVerified = org.verified === true;
+    const isActive = org.active === true;
+    
     return (
       <div
-        key={org.id || org.placeId}
+        key={org._id || org.id || org.placeId}
         style={{
           background: C.white,
           borderRadius: 18,
           padding: "20px",
-          border: `1.5px solid ${org.verified ? `${C.purpleLight}66` : "#BBDEFB"}`,
+          border: `1.5px solid ${isVerified && isActive ? `${C.purpleLight}66` : "#BBDEFB"}`,
           boxShadow: "0 6px 24px rgba(0,0,0,0.03)",
           display: "flex",
           flexDirection: "column",
@@ -175,39 +196,38 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: 22 }}>{ico}</span>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 16, color: C.dark }}>{org.name}</div>
+                <div style={{ fontWeight: 700, fontSize: 16, color: C.dark }}>{name}</div>
                 <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", fontWeight: 700 }}>{org.type}</div>
               </div>
             </div>
             <span style={{
               fontSize: 10, fontWeight: 700, borderRadius: 20, padding: "3px 10px", flexShrink: 0,
-              background: org.verified ? "#E8F5E9" : "#E3F2FD",
-              color: org.verified ? "#2E7D32" : "#1565C0",
+              background: isVerified && isActive ? "#E8F5E9" : "#FFF8E1",
+              color: isVerified && isActive ? "#2E7D32" : "#E65100",
             }}>
-              {org.verified ? "✅ Verified NGO" : "📍 Google Places"}
+              {isVerified && isActive ? "✅ Verified" : "⏳ Pending Verification"}
             </span>
           </div>
 
           <div style={{ fontSize: 13, color: C.mid, lineHeight: 1.5, marginBottom: 6 }}>
-            📍 {org.address || org.city}
+            📍 {address}
           </div>
           <div style={{ fontSize: 12, color: C.muted, display: "flex", flexWrap: "wrap", gap: 12 }}>
-            <span>📏 <strong>{org.distanceKm} km</strong> away</span>
-            <span>📞 {org.phone ? org.phone : "Contact not listed"}</span>
-            {org.capacity && <span>👥 {org.capacity}/day</span>}
+            <span>🏙️ {city}</span>
+            <span>📞 {phone}</span>
           </div>
         </div>
 
         <div style={{
-          background: C.purplePale,
-          color: C.purple,
+          background: isVerified && isActive ? C.purplePale : "#FFF8E1",
+          color: isVerified && isActive ? C.purple : "#E65100",
           padding: "11px 18px",
           borderRadius: 12,
           fontSize: 13,
           fontWeight: 700,
           textAlign: "center",
         }}>
-          {org.isExternal ? "Contact directly to confirm acceptance" : "Matched automatically for fresh donations"}
+          {isVerified && isActive ? "Verified & Active - Can receive donations" : "Pending verification - Contact admin to activate"}
         </div>
       </div>
     );
@@ -398,17 +418,17 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
                         <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark }}>
-                          🛕 Temples ({temples.length})
+                          🛕 Temples ({filteredTemples.length})
                         </h2>
-                        <span style={{ fontSize: 12, color: "#1565C0", fontWeight: 600 }}>Discovered via Google Maps Places API</span>
+                        <span style={{ fontSize: 12, color: C.purple, fontWeight: 600 }}>Database Directory</span>
                       </div>
-                      {temples.length === 0 ? (
+                      {filteredTemples.length === 0 ? (
                         <div style={{ background: C.white, borderRadius: 16, padding: "24px", color: C.muted, fontSize: 14 }}>
-                          No temples discovered in {selectedCity}.
+                          No temples found in {selectedCity}.
                         </div>
                       ) : (
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
-                          {temples.map(renderOrgCard)}
+                          {filteredTemples.map(renderOrgCard)}
                         </div>
                       )}
                     </div>
@@ -419,17 +439,17 @@ export default function DonorViewNGO({ navigate, user, onLogout }) {
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
                         <h2 style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 700, color: C.dark }}>
-                          🏥 Hospitals ({hospitals.length})
+                          🏥 Hospitals ({filteredHospitals.length})
                         </h2>
-                        <span style={{ fontSize: 12, color: "#1565C0", fontWeight: 600 }}>Discovered via Google Maps Places API</span>
+                        <span style={{ fontSize: 12, color: C.purple, fontWeight: 600 }}>Database Directory</span>
                       </div>
-                      {hospitals.length === 0 ? (
+                      {filteredHospitals.length === 0 ? (
                         <div style={{ background: C.white, borderRadius: 16, padding: "24px", color: C.muted, fontSize: 14 }}>
-                          No hospitals discovered in {selectedCity}.
+                          No hospitals found in {selectedCity}.
                         </div>
                       ) : (
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
-                          {hospitals.map(renderOrgCard)}
+                          {filteredHospitals.map(renderOrgCard)}
                         </div>
                       )}
                     </div>

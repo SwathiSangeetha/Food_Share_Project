@@ -3,7 +3,6 @@ import React, { useState, useEffect, useCallback } from "react";
 import LandingPage       from "./pages/LandingPage";
 import NGORegister       from "./pages/NGORegister";
 import DonorRegister     from "./pages/DonorRegister";
-import DonorFlow         from "./pages/DonorFlow";
 import MatchResult       from "./pages/MatchResult";
 import LoginPage         from "./pages/LoginPage";
 import AdminCertificates from "./pages/AdminCertificates";
@@ -46,8 +45,6 @@ function normalizePath(path) {
     "/donor-register": "/donor-register",
     "/donate": "/donor-register",
     "/donate-food": "/donor-register",
-    "/donor-flow": "/donor-flow",
-    "/how-it-works": "/donor-flow",
   };
 
   return aliases[p] || "/home";
@@ -268,17 +265,6 @@ function AppContent() {
   if (currentPath === "/donor-register" && ["donor", "admin"].includes(role)) {
     return (
       <DonorRegister
-        navigate={navigate}
-        user={user}
-        onLogout={handleLogout}
-      />
-    );
-  }
-
-  // ---------------- DONOR FLOW OVERVIEW ----------------
-  if (currentPath === "/donor-flow") {
-    return (
-      <DonorFlow
         navigate={navigate}
         user={user}
         onLogout={handleLogout}
