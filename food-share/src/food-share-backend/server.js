@@ -12,32 +12,60 @@ const app = express();
 // 1. CORS CONFIGURATION
 // ==========================================
 
-// Add production frontend URLs in FRONTEND_URL,
-// separated by commas if multiple URLs exist.
-
+// Production frontend URLs.
+// Multiple URLs can be separated by commas in FRONTEND_URL.
 
 const configuredOrigins = (process.env.FRONTEND_URL || "")
     .split(",")
-    .map(origin => origin.trim().replace(/\/$/, ""))
+    .map(origin => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean);
+
+// Local development URLs
+const allowedOrigins = [
+    ...configuredOrigins,
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+];
 
 const corsOptions = {
     origin: (origin, callback) => {
-        if (!origin || configuredOrigins.includes(origin.replace(/\/$/, ""))) {
+
+        // Allow requests without an origin (Postman, server-to-server).
+        if (!origin) {
+            return callback(null, true);
+        }
+
+        const normalizedOrigin = origin.replace(/\/+$/, "");
+
+        if (allowedOrigins.includes(normalizedOrigin)) {
             return callback(null, true);
         }
 
         console.log("Blocked CORS origin:", origin);
-        return callback(null, false);
+
+        return callback(new Error("Origin not allowed by CORS"));
     },
+
     credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+
+    methods: [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS"
+    ],
+
+    allowedHeaders: [
+        "Content-Type",
+        "Authorization"
+    ],
+
     optionsSuccessStatus: 204
 };
 
 app.use(cors(corsOptions));
-
 
 // ==========================================
 // 2. GENERAL MIDDLEWARE
@@ -63,20 +91,23 @@ app.use(
 // 4. MONGODB CONNECTION
 // ==========================================
 
+
 async function connectDB() {
 
-    if (!process.env.MONGO_URI) {
+    const mongoUri = process.env.MONGODB_URI;
+
+    if (!mongoUri) {
         throw new Error(
-            "MONGO_URI environment variable is missing"
+            "MONGODB_URI environment variable is missing"
         );
     }
 
-    // Already connected.
+    // Already connected
     if (mongoose.connection.readyState === 1) {
         return;
     }
 
-    // Reuse connection attempts across serverless invocations.
+    // Reuse connection attempts across serverless invocations
     if (!globalThis.foodShareMongoCache) {
         globalThis.foodShareMongoCache = {
             promise: null
@@ -87,12 +118,9 @@ async function connectDB() {
 
     if (!cache.promise) {
 
-        cache.promise = mongoose.connect(
-            process.env.MONGO_URI,
-            {
-                serverSelectionTimeoutMS: 10000
-            }
-        ).catch(error => {
+        cache.promise = mongoose.connect(mongoUri, {
+            serverSelectionTimeoutMS: 10000
+        }).catch(error => {
 
             cache.promise = null;
 
@@ -141,7 +169,7 @@ app.get("/api/health", async (req, res) => {
 
         console.error(
             "Health check database error:",
-            error
+            error.message
         );
 
         res.status(503).json({
@@ -170,7 +198,7 @@ app.use("/api", async (req, res, next) => {
 
         console.error(
             "API database middleware error:",
-            error
+            error.message
         );
 
         res.status(503).json({
@@ -263,7 +291,7 @@ app.use((err, req, res, next) => {
 
     console.error(
         "FoodShare server error:",
-        err
+        err.message
     );
 
     if (res.headersSent) {
@@ -272,7 +300,9 @@ app.use((err, req, res, next) => {
 
     res.status(err.status || 500).json({
         success: false,
-        message: "Internal server error"
+        message: err.message === "Origin not allowed by CORS"
+            ? "CORS policy blocked this origin"
+            : "Internal server error"
     });
 
 });
@@ -307,7 +337,7 @@ if (require.main === module) {
 
             console.error(
                 "Failed to start FoodShare:",
-                error
+                error.message
             );
 
             process.exit(1);
